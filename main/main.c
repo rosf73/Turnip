@@ -13,8 +13,9 @@
 //   DC  -> GPIO9, CS -> GPIO10, RST -> GPIO14
 //   Mic (unchanged from step 1): SCK GPIO4, WS GPIO5, SD GPIO6
 //
-// Face: eyes blink, mouth opens with your voice level, onboard RGB
-// LED (GPIO48, from step 2) keeps its listening/voice colours.
+// Face: sky-blue smiling eyes and mouth on black, like the README drawing.
+// Eyes blink, mouth opens with your voice level, onboard RGB LED (GPIO48,
+// from step 2) keeps its listening/voice colours.
 
 #include <math.h>
 #include <stdbool.h>
@@ -39,7 +40,7 @@
 
 static const char *TAG = "turnip";
 
-// If reds and blues look swapped on your module, flip this to 0.
+// If colours look scrambled on your module, flip this to 0.
 #define TURNIP_SWAP_BYTES 1
 // If colours look like a photo negative, flip this to 0.
 #define TURNIP_INVERT_COLOR 1
@@ -85,43 +86,51 @@ static void fill_ellipse(int cx, int cy, int rx, int ry, uint16_t color) {
     }
 }
 
+// Thick arc with round ends. Angles in degrees, clockwise on screen:
+// 0 = right, 90 = bottom, 180 = left, 270 = top.
+static void draw_arc(int cx, int cy, int rx, int ry, int deg0, int deg1,
+                     int thick, uint16_t color) {
+    for (int deg = deg0; deg <= deg1; deg += 3) {
+        float a = (float)deg * 3.14159265f / 180.0f;
+        int x = (int)lroundf(cx + rx * cosf(a));
+        int y = (int)lroundf(cy + ry * sinf(a));
+        fill_ellipse(x, y, thick / 2, thick / 2, color);
+    }
+}
+
+// Lower half of an ellipse: flat top edge at y = top, round bottom.
+static void fill_bowl(int cx, int top, int rx, int ry, uint16_t color) {
+    for (int y = top; y <= top + ry; y++) {
+        if (y < 0 || y >= LCD_H) continue;
+        float dy = (float)(y - top) / (float)ry;
+        int span = (int)(rx * sqrtf(1.0f - dy * dy));
+        for (int x = cx - span; x <= cx + span; x++) {
+            if (x >= 0 && x < LCD_W) fb[y * LCD_W + x] = color;
+        }
+    }
+}
+
 // mouth_step: 0 = closed smile, 10 = wide open. blink: eyes shut.
 static void draw_face(int mouth_step, bool blink) {
-    uint16_t bg = rgb565(18, 24, 54);       // deep navy
-    uint16_t face = rgb565(255, 214, 165);  // warm cream
-    uint16_t dark = rgb565(40, 32, 48);
-    uint16_t cheek = rgb565(255, 150, 150);
-    uint16_t mouth = rgb565(120, 45, 60);
-    uint16_t tongue = rgb565(255, 120, 140);
+    uint16_t bg = rgb565(0, 0, 0);
+    uint16_t line = rgb565(45, 176, 238);  // sky blue
 
     for (int i = 0; i < LCD_W * LCD_H; i++) fb[i] = bg;
-    fill_ellipse(120, 120, 104, 104, face);
-    fill_ellipse(58, 142, 17, 10, cheek);
-    fill_ellipse(182, 142, 17, 10, cheek);
 
     if (blink) {
-        fill_ellipse(82, 100, 16, 3, dark);
-        fill_ellipse(158, 100, 16, 3, dark);
+        fill_ellipse(67, 104, 32, 4, line);
+        fill_ellipse(173, 104, 32, 4, line);
     } else {
-        fill_ellipse(82, 100, 15, 19, dark);
-        fill_ellipse(158, 100, 15, 19, dark);
-        fill_ellipse(87, 93, 5, 6, rgb565(255, 255, 255));
-        fill_ellipse(163, 93, 5, 6, rgb565(255, 255, 255));
+        draw_arc(67, 112, 26, 26, 195, 345, 14, line);
+        draw_arc(173, 112, 26, 26, 195, 345, 14, line);
     }
 
     if (mouth_step <= 0) {
-        // Closed smile: lower half of a ring.
-        for (int y = 140; y <= 172; y++) {
-            for (int x = 88; x <= 152; x++) {
-                int dx = x - 120, dy = y - 140;
-                int d2 = dx * dx + dy * dy;
-                if (d2 > 26 * 26 && d2 < 32 * 32) fb[y * LCD_W + x] = dark;
-            }
-        }
+        draw_arc(120, 138, 42, 26, 15, 165, 12, line);
     } else {
-        int ry = 4 + mouth_step * 2;  // 6..24 px tall
-        fill_ellipse(120, 158, 26, ry, mouth);
-        if (ry > 10) fill_ellipse(120, 158 + ry / 2, 15, ry / 3, tongue);
+        int ry = 26 + mouth_step * 3;  // 29..56 px tall
+        fill_bowl(120, 138, 50, ry, line);
+        fill_bowl(120, 150, 34, ry - 24, bg);
     }
 
     ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, LCD_W, LCD_H, fb));
@@ -153,6 +162,7 @@ static void lcd_init(void) {
 
     esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = PIN_LCD_RST,
+        // If sky blue shows up orange, change RGB to BGR here.
         .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
         .bits_per_pixel = 16,
     };
@@ -160,6 +170,8 @@ static void lcd_init(void) {
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel));
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, TURNIP_INVERT_COLOR));
+    // Module is mounted upside down: mirroring both axes turns it 180 degrees.
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, true, true));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
 }
 
