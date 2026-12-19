@@ -48,8 +48,8 @@ static void panel_init(void) {
 
     esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = PIN_LCD_RST,
-        // If sky blue shows up orange, change RGB to BGR here.
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+        // This module swaps red and blue: with RGB, sky blue shows up yellow.
+        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
         .bits_per_pixel = 16,
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_gc9a01(io, &panel_cfg, &s_panel));

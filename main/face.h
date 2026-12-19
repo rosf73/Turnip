@@ -1,5 +1,5 @@
-// Turnip's face: sky-blue smiling eyes and mouth on black, like the README
-// drawing. The eyes blink on their own.
+// Turnip's face: round sky-blue eyes and a mouth on black. The eyes blink
+// on their own, turning into smiling arches for a moment.
 // Needs display_init() first.
 #pragma once
 

@@ -9,6 +9,13 @@
 #define BLINK_PERIOD_MS 3400
 #define BLINK_LENGTH_MS 150
 
+#define EYE_LEFT_X 67
+#define EYE_RIGHT_X 173
+#define EYE_Y 84
+#define EYE_R 24
+#define MOUTH_X 120
+#define MOUTH_Y 146  // top edge of the mouth
+
 static int64_t s_start_us;
 static int s_last_mouth = -1;
 static bool s_last_blink = false;
@@ -20,19 +27,20 @@ static void draw_face(int mouth_step, bool blink) {
     display_fill(bg);
 
     if (blink) {
-        display_fill_ellipse(67, 104, 32, 4, line);
-        display_fill_ellipse(173, 104, 32, 4, line);
+        // Smiling arches; +16 centres them on the round eyes.
+        display_draw_arc(EYE_LEFT_X, EYE_Y + 16, 26, 26, 195, 345, 14, line);
+        display_draw_arc(EYE_RIGHT_X, EYE_Y + 16, 26, 26, 195, 345, 14, line);
     } else {
-        display_draw_arc(67, 112, 26, 26, 195, 345, 14, line);
-        display_draw_arc(173, 112, 26, 26, 195, 345, 14, line);
+        display_fill_ellipse(EYE_LEFT_X, EYE_Y, EYE_R, EYE_R, line);
+        display_fill_ellipse(EYE_RIGHT_X, EYE_Y, EYE_R, EYE_R, line);
     }
 
     if (mouth_step <= 0) {
-        display_draw_arc(120, 138, 42, 26, 15, 165, 12, line);
+        display_draw_arc(MOUTH_X, MOUTH_Y, 42, 26, 15, 165, 12, line);
     } else {
         int ry = 26 + mouth_step * 3;  // 29..56 px tall
-        display_fill_bowl(120, 138, 50, ry, line);
-        display_fill_bowl(120, 150, 34, ry - 24, bg);
+        display_fill_bowl(MOUTH_X, MOUTH_Y, 50, ry, line);
+        display_fill_bowl(MOUTH_X, MOUTH_Y + 12, 34, ry - 24, bg);
     }
 
     display_flush();
