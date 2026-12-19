@@ -1,0 +1,227 @@
+"""Talk to Turnip through a local LLM (Ollama).
+
+Usage, from the project root:
+    pc/.venv/Scripts/python pc/chat.py            type messages
+    pc/.venv/Scripts/python pc/chat.py -w         answer the newest recording
+    pc/.venv/Scripts/python pc/chat.py -w a.wav   answer that recording
+
+Turnip's personality is in pc/persona.md, and the facts it can look up are in
+pc/knowledge. The first run downloads the models (about 9 GB) into pc/models.
+"""
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from knowledge import Knowledge
+
+PC_DIR = Path(__file__).resolve().parent
+OLLAMA_DIR = PC_DIR / "ollama"
+HOST = "127.0.0.1:11435"  # not Ollama's usual port, to stay clear of other installs
+DEFAULT_MODEL = "gemma4:12b"
+SEARCH_MODEL = "bge-m3:latest"  # finds notes by meaning
+MAX_HISTORY = 20  # messages remembered besides the personality
+SHORT_QUESTION = 12  # letters; shorter ones ("why?") are searched with the one before
+ASKS_ORIGIN = re.compile(r"출처|근거|누가 (그래|그랬|알려|말했)|어디서 (들었|들은|봤|본|알았|나온)")
+
+
+def request(path, body=None, timeout=300):
+    data = None if body is None else json.dumps(body).encode()
+    return urllib.request.urlopen(f"http://{HOST}{path}", data=data, timeout=timeout)
+
+
+def server_ready():
+    try:
+        with request("/api/version", timeout=1):
+            return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+@contextlib.contextmanager
+def ollama_server():
+    """Use the running server, or run our own until the block ends."""
+    if server_ready():
+        yield
+        return
+    exe = OLLAMA_DIR / "ollama.exe"
+    if not exe.exists():
+        sys.exit(f"Ollama가 없습니다: {exe}\nCLAUDE.md의 빌드 항목을 참고해 설치하세요.")
+    home = OLLAMA_DIR / "home"
+    home.mkdir(exist_ok=True)
+    env = os.environ | {
+        "OLLAMA_HOST": HOST,
+        "OLLAMA_MODELS": str(PC_DIR / "models" / "ollama"),
+        "OLLAMA_NO_CLOUD": "1",  # conversations must stay on this PC
+        "USERPROFILE": str(home),  # Ollama keeps its settings here, not in the user folder
+    }
+    with open(OLLAMA_DIR / "server.log", "w", encoding="utf-8") as log:
+        process = subprocess.Popen([str(exe), "serve"], env=env, stdout=log, stderr=log,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            deadline = time.monotonic() + 30
+            while not server_ready():
+                if process.poll() is not None or time.monotonic() > deadline:
+                    sys.exit(f"Ollama를 시작하지 못했습니다. 기록: {log.name}")
+                time.sleep(0.2)
+            yield
+        finally:
+            # Also ends the model runner that the server started.
+            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                           capture_output=True)
+            process.wait()
+
+
+def ensure_model(model):
+    with request("/api/tags") as response:
+        if any(m["name"] == model for m in json.load(response)["models"]):
+            return
+    print(f"모델을 내려받습니다: {model}", flush=True)
+    last = None
+    with request("/api/pull", {"model": model}) as response:
+        for line in response:
+            status = json.loads(line)
+            if "error" in status:
+                sys.exit(f"모델을 받지 못했습니다: {status['error']}")
+            if status.get("total"):
+                percent = status.get("completed", 0) * 100 // status["total"] // 10 * 10
+                if status["total"] > 1e8 and percent != last:
+                    last = percent
+                    print(f"  {percent}%", flush=True)
+
+
+def embed(texts):
+    with request("/api/embed", {"model": SEARCH_MODEL, "input": texts}) as response:
+        return json.load(response)["embeddings"]
+
+
+class Turnip:
+    def __init__(self, model):
+        self.model = model
+        self.knowledge = Knowledge(embed, SEARCH_MODEL)
+        self.found = []  # notes used for the last answer: [(score, note)]
+        self.last_fact = None  # (question, answer, notes) that "says who?" refers to
+        self.persona = (PC_DIR / "persona.md").read_text(encoding="utf-8")
+        self.history = []
+
+    def origin_of_last_fact(self):
+        """Name where the last answer came from, or None if no note says it.
+
+        Asked as a separate question, because in the middle of a chat the model
+        tends to credit whatever note it happens to see.
+        """
+        question, answer, notes = self.last_fact
+        if not notes:
+            return None
+        listing = "\n\n".join(f"자료 {i}\n{note.text}" for i, (_, note) in enumerate(notes, 1))
+        prompt = (f"{listing}\n\n질문: {question}\n대답: {answer}\n\n"
+                  "대답의 핵심 사실이 그대로 적혀 있는 자료의 번호를 골라라. "
+                  "주제나 단어만 비슷하고 그 사실이 적혀 있지 않으면 0을 골라라.")
+        body = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "think": False,
+            "stream": False,
+            "format": {"type": "object", "properties": {"number": {"type": "integer"}},
+                       "required": ["number"]},
+            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 20},
+        }
+        with request("/api/chat", body) as response:
+            number = json.loads(json.load(response)["message"]["content"])["number"]
+        return notes[number - 1][1].origin if 1 <= number <= len(notes) else None
+
+    def reply(self, text):
+        """Yield the answer piece by piece and remember the exchange."""
+        asks_origin = bool(self.last_fact and ASKS_ORIGIN.search(text))
+        question = text
+        if len(text) < SHORT_QUESTION and self.history:
+            question = f"{self.history[-2]['content']} {text}"
+        self.found = [] if asks_origin else self.knowledge.search(question)
+        self.history.append({"role": "user", "content": text})
+        self.history = self.history[-MAX_HISTORY:]
+        # Notes go with this question only; the history keeps just the words.
+        prompt = text
+        if asks_origin:
+            origin = self.origin_of_last_fact() or "없음"
+            prompt = f"[방금 한 말의 출처]\n{origin}\n\n[친구의 말]\n{text}"
+        elif self.found:
+            notes = "\n\n".join(note.text for _, note in self.found)
+            prompt = f"[참고 자료]\n{notes}\n\n[친구의 말]\n{text}"
+        messages = [{"role": "system", "content": self.persona}, *self.history[:-1],
+                    {"role": "user", "content": prompt}]
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "think": False,  # answer at once instead of reasoning first
+            "options": {"temperature": 0.8, "num_ctx": 8192, "num_predict": 300},
+        }
+        answer = ""
+        with request("/api/chat", body) as response:
+            for line in response:
+                piece = json.loads(line)
+                if "error" in piece:
+                    raise RuntimeError(piece["error"])
+                content = piece["message"]["content"]
+                answer += content
+                yield content
+        self.history.append({"role": "assistant", "content": answer.strip()})
+        if not asks_origin:
+            self.last_fact = (question, answer.strip(), self.found)
+
+
+def say(turnip, text):
+    start = time.perf_counter()
+    first = None
+    print("턴입: ", end="", flush=True)
+    for piece in turnip.reply(text):
+        first = first or time.perf_counter()
+        print(piece, end="", flush=True)
+    end = time.perf_counter()
+    print(f"\n      (첫 글자 {(first or end) - start:.1f}초, 전체 {end - start:.1f}초)")
+    if turnip.found:
+        print("      찾은 자료: " + ", ".join(f"{note.place} {score:.2f} [{note.origin}]"
+                                          for score, note in turnip.found))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("-w", "--wav", nargs="*", type=Path,
+                        help="answer recordings instead of typed messages (default: newest)")
+    parser.add_argument("-m", "--model", default=DEFAULT_MODEL)
+    args = parser.parse_args()
+    for wav in args.wav or []:
+        if not wav.exists():
+            sys.exit(f"파일이 없습니다: {wav}")
+
+    with ollama_server():
+        ensure_model(args.model)
+        ensure_model(SEARCH_MODEL)
+        turnip = Turnip(args.model)
+        if args.wav is not None:
+            import stt  # slow to import, so only when needed
+            whisper = stt.load_model("large-v3-turbo")
+            for wav in args.wav or [stt.newest_recording()]:
+                text = stt.transcribe(whisper, wav)
+                print(f"나: {text or '(말소리를 찾지 못했습니다)'}")
+                if text:
+                    say(turnip, text)
+            return
+        print("턴입과 대화합니다. 끝내려면 빈 줄에서 Enter를 누르세요.")
+        while text := input("나: ").strip():
+            say(turnip, text)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        print()

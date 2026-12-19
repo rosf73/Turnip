@@ -19,11 +19,18 @@
 - `main/remote_actions.c`: 리모컨 버튼별 동작 함수
 - `main/voice_level.c`: 음량을 입 크기와 LED 밝기로 변환
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
+- `pc/stt.py`: 녹음 파일을 글자로 바꾸는 PC용 스크립트
+- `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트
+- `pc/persona.md`: 턴입의 성격과 말투
+- `pc/knowledge.py`: 질문과 의미가 가까운 지식 문단을 찾는다
+- `pc/knowledge/turnip/`: 턴입에 대한 사실(캐릭터 설정, 몸과 부품). 나머지 `pc/knowledge/`는 커밋하지 않는다
+- `pc/.venv`, `pc/models`, `pc/ollama`: 내려받은 패키지, 모델, 실행 파일. 커밋하지 않는다
 - `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB)
 - `docs/power-wiring-map.md`: 현재 배선 상태
 - `docs/parts-order.md`: 부품 주문 현황
 - `docs/parts-and-roadmap.md`: 부품 후보 비교와 작업 순서
 - `docs/remote-controller.md`: 리모컨 버튼별 기능과 신호
+- `docs/knowledge-base.md`: 턴입의 지식(RAG)과 기억 방향
 
 ## 빌드
 
@@ -34,6 +41,15 @@ idf.py set-target esp32s3
 idf.py build
 ```
 
+PC용 스크립트는 처음 한 번만 환경을 만든다.
+
+```bash
+python -m venv pc/.venv
+pc/.venv/Scripts/python -m pip install -r pc/requirements.txt
+```
+
+Ollama는 [GitHub 릴리스](https://github.com/ollama/ollama/releases)의 `ollama-windows-amd64.zip`을 `pc/ollama`에 풀고, AMD GPU용 `ollama-windows-amd64-rocm.zip`을 같은 폴더에 덮어 푼다. (확인한 버전: v0.40.24) 모델은 스크립트가 처음 실행될 때 받는다.
+
 ## 하드웨어 주의 사항
 
 - GPIO35 ~ 37은 PSRAM이 사용하므로 쓰지 않는다.
@@ -41,7 +57,13 @@ idf.py build
 - 핀 번호, 부품 모델, 극성을 임의로 가정하지 않는다. 문서에 없으면 사용자에게 묻는다.
 - 핀 배치를 바꾸면 `main/board_pins.h`와, 같은 핀을 쓰는 `tests/` 앱과, `docs/power-wiring-map.md`를 함께 고친다.
 
+## 대화 데이터
+
+- 녹음, 받아 적은 글, 대화 원본, 요약, 기억은 모두 로컬에만 저장한다. 커밋하거나 외부 서비스로 보내지 않는다.
+- 문서, 코드, 커밋 메시지에 실제 대화 내용을 예시로 쓰지 않는다.
+
 ## 문서 규칙
 
+- 배선이나 부품이 바뀌면 `pc/knowledge/turnip/body.md`도 함께 고친다. 턴입이 이 내용으로 자기 몸을 설명한다.
 - `docs/power-wiring-map.md`에는 배치맵만 기록한다. 연결하지 않은 모듈은 "미연결"로 적고, 연결하면 실제 핀 번호로 바꾼다.
 - `docs/parts-order.md`의 구매결과는 파일 머리말에 적힌 표기 규칙을 따른다. 산 부품에는 "완료" 대신 제품 이름과 사양을 적고 "(필수)"를 뺀다.

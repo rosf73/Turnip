@@ -8,3 +8,13 @@ dependencies.lock
 *.map
 .vscode/
 recordings/
+
+# PC-side tools (pc/): downloaded packages and models
+pc/.venv/
+pc/models/
+pc/ollama/
+# Copyrighted papers and personal conversations: never commit
+pc/knowledge/*
+!pc/knowledge/turnip/
+pc/memory/
+__pycache__/
