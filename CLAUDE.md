@@ -9,7 +9,14 @@
 
 ## 구조
 
-- `main/main.c`: 펌웨어 본체
+- `main/main.c`: 초기화와 메인 루프 (동작 흐름만 둔다)
+- `main/board_pins.h`: 핀 번호
+- `main/display.c`: LCD 초기화와 그리기 함수
+- `main/face.c`: 표정과 눈 깜빡임
+- `main/mic.c`: 마이크 입력
+- `main/led.c`: 온보드 RGB LED
+- `main/voice_level.c`: 음량을 입 크기와 LED 밝기로 변환
+- `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
 - `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB)
 - `docs/power-wiring-map.md`: 현재 배선 상태
 - `docs/parts-order.md`: 부품 주문 현황
@@ -30,7 +37,7 @@ idf.py build
 - GPIO35 ~ 37은 PSRAM이 사용하므로 쓰지 않는다.
 - GPIO0, 3, 45, 46은 부팅 동작에 영향을 주는 스트래핑 핀이므로 피한다.
 - 핀 번호, 부품 모델, 극성을 임의로 가정하지 않는다. 문서에 없으면 사용자에게 묻는다.
-- 핀 배치를 바꾸면 `main/main.c`와 `docs/power-wiring-map.md`를 함께 고친다.
+- 핀 배치를 바꾸면 `main/board_pins.h`와, 같은 핀을 쓰는 `tests/` 앱과, `docs/power-wiring-map.md`를 함께 고친다.
 
 ## 문서 규칙
 
