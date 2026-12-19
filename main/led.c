@@ -6,6 +6,8 @@
 #include "esp_err.h"
 #include "led_strip.h"
 
+#define BREATH_MS 4000
+
 static led_strip_handle_t s_led;
 
 void led_init(void) {
@@ -25,10 +27,18 @@ void led_init(void) {
     ESP_ERROR_CHECK(led_strip_clear(s_led));
 }
 
-void led_show_level(float level) {
-    uint8_t r = (uint8_t)(level * 160);
-    uint8_t g = (uint8_t)(level * 70);
-    uint8_t b = (uint8_t)(10 + (1.0f - level) * 30);
+static void show(uint8_t r, uint8_t g, uint8_t b) {
     ESP_ERROR_CHECK(led_strip_set_pixel(s_led, 0, r, g, b));
     ESP_ERROR_CHECK(led_strip_refresh(s_led));
+}
+
+void led_show_awake(void) {
+    show(0, 0, 40);
+}
+
+void led_show_sleep(int64_t now_ms) {
+    int t = (int)(now_ms % BREATH_MS);
+    int half = BREATH_MS / 2;
+    int up = t < half ? t : BREATH_MS - t;
+    show(0, 0, (uint8_t)(1 + up * 9 / half));
 }

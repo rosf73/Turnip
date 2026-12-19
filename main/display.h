@@ -21,6 +21,9 @@ void display_fill_ellipse(int cx, int cy, int rx, int ry, uint16_t color);
 void display_draw_arc(int cx, int cy, int rx, int ry, int deg0, int deg1,
                       int thick, uint16_t color);
 
+// Straight line with round ends.
+void display_draw_line(int x0, int y0, int x1, int y1, int thick, uint16_t color);
+
 // Lower half of an ellipse: flat top edge at y = top, round bottom.
 void display_fill_bowl(int cx, int top, int rx, int ry, uint16_t color);
 

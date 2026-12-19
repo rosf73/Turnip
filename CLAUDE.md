@@ -13,11 +13,12 @@
 - `main/board_pins.h`: 핀 번호
 - `main/display.c`: LCD 초기화와 그리기 함수
 - `main/face.c`: 표정과 눈 깜빡임
-- `main/mic.c`: 마이크 입력
+- `main/offline.c`: PC와 연결되지 않았을 때의 행동 (두리번거리기, 졸기, 깨기, 연결 없음 표시)
+- `main/mic.c`: 마이크 입력. 사람의 말을 PC의 STT로 전달한다. 로봇이 소리에 직접 반응하는 것은 `wake.c`뿐이다
+- `main/wake.c`: 잠든 동안에만 마이크를 켜서, 가까이에서 크게 부르면 깨운다
 - `main/led.c`: 온보드 RGB LED
 - `main/remote.c`: 리모컨 신호를 버튼 코드로 해석
 - `main/remote_actions.c`: 리모컨 버튼별 동작 함수
-- `main/voice_level.c`: 음량을 입 크기와 LED 밝기로 변환
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
 - `pc/stt.py`: 녹음 파일을 글자로 바꾸는 PC용 스크립트
 - `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트

@@ -1,27 +1,33 @@
 // Turnip - Turn-taking Interactive Playmate
-// Step 3: round display face + mic level (ESP-IDF)
+// Step 4: offline Turnip (ESP-IDF)
 //
-// Eyes blink, the mouth opens with your voice level, and the onboard RGB
-// LED shows listening/voice colours. Wiring is in board_pins.h.
+// There is no link to the PC yet, so Turnip always behaves as in offline.c.
+// The microphone is on only while it sleeps, to hear someone calling it.
+// Wiring is in board_pins.h.
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 
 #include "display.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
+#include "esp_timer.h"
 #include "face.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "led.h"
 #include "mic.h"
+#include "offline.h"
 #include "remote.h"
 #include "remote_actions.h"
-#include "voice_level.h"
+#include "wake.h"
 
 static const char *TAG = "turnip";
 
 void app_main(void) {
-    printf("\nTurnip step 3: round display face + mic level\n");
+    printf("\nTurnip step 4: offline\n");
     printf("PSRAM: %u bytes\n",
            (unsigned)heap_caps_get_total_size(MALLOC_CAP_SPIRAM));
 
@@ -33,22 +39,34 @@ void app_main(void) {
     mic_init();
     remote_init();
     face_init();
-    ESP_LOGI(TAG, "face up - talk and watch the mouth");
+    offline_init(esp_timer_get_time() / 1000, esp_random());
+    ESP_LOGI(TAG, "face up - leave it alone until it dozes off, then call it loudly");
 
+    offline_state_t last_state = OFFLINE_AWAKE;
     while (1) {
         remote_button_t button;
-        if (remote_poll(&button)) remote_actions_run(button);
+        bool poked = remote_poll(&button);
+        if (poked) remote_actions_run(button);
+        if (last_state == OFFLINE_ASLEEP && wake_heard()) poked = true;
 
-        double rms;
-        if (mic_read_rms(&rms) != ESP_OK) continue;
+        int64_t now_ms = esp_timer_get_time() / 1000;
+        face_pose_t pose;
+        offline_state_t state = offline_update(now_ms, poked, &pose);
+        face_update(&pose);
+        if (state == OFFLINE_ASLEEP) {
+            led_show_sleep(now_ms);
+        } else {
+            led_show_awake();
+        }
 
-        float level = voice_level_update(rms);
-        int mouth = voice_level_update_mouth(rms);
-
-        face_update(mouth);
-        led_show_level(level);
-
-        printf("rms %8.0f  level %.2f  mouth %d\n", rms, level, mouth);
-        vTaskDelay(pdMS_TO_TICKS(30));
+        if (state != last_state) {
+            ESP_LOGI(TAG, "offline: %s", offline_state_name(state));
+            if (state == OFFLINE_ASLEEP) wake_listen();
+            if (last_state == OFFLINE_ASLEEP) wake_stop();
+        }
+        last_state = state;
+        // While asleep, waiting for the microphone already sets the pace, and a
+        // pause would make it miss sound.
+        if (state != OFFLINE_ASLEEP) vTaskDelay(pdMS_TO_TICKS(30));
     }
 }

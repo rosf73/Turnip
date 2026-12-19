@@ -5,8 +5,9 @@ idf_component_register(
         "face.c"
         "led.c"
         "mic.c"
+        "offline.c"
         "remote.c"
         "remote_actions.c"
-        "voice_level.c"
+        "wake.c"
     INCLUDE_DIRS "."
 )

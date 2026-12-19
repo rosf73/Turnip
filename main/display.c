@@ -6,6 +6,7 @@
 #include "display.h"
 
 #include <math.h>
+#include <stdlib.h>
 
 #include "board_pins.h"
 #include "driver/spi_master.h"
@@ -101,6 +102,16 @@ void display_draw_arc(int cx, int cy, int rx, int ry, int deg0, int deg1,
         float a = (float)deg * 3.14159265f / 180.0f;
         int x = (int)lroundf(cx + rx * cosf(a));
         int y = (int)lroundf(cy + ry * sinf(a));
+        display_fill_ellipse(x, y, thick / 2, thick / 2, color);
+    }
+}
+
+void display_draw_line(int x0, int y0, int x1, int y1, int thick, uint16_t color) {
+    int dx = x1 - x0, dy = y1 - y0;
+    int steps = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+    for (int i = 0; i <= steps; i++) {
+        int x = steps ? x0 + dx * i / steps : x0;
+        int y = steps ? y0 + dy * i / steps : y0;
         display_fill_ellipse(x, y, thick / 2, thick / 2, color);
     }
 }
