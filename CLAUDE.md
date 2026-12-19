@@ -15,6 +15,8 @@
 - `main/face.c`: 표정과 눈 깜빡임
 - `main/mic.c`: 마이크 입력
 - `main/led.c`: 온보드 RGB LED
+- `main/remote.c`: 리모컨 신호를 버튼 코드로 해석
+- `main/remote_actions.c`: 리모컨 버튼별 동작 함수
 - `main/voice_level.c`: 음량을 입 크기와 LED 밝기로 변환
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
 - `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB)
