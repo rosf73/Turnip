@@ -14,6 +14,7 @@
 - `docs/power-wiring-map.md`: 현재 배선 상태
 - `docs/parts-order.md`: 부품 주문 현황
 - `docs/parts-and-roadmap.md`: 부품 후보 비교와 작업 순서
+- `docs/remote-controller.md`: 리모컨 버튼별 기능과 신호
 
 ## 빌드
 

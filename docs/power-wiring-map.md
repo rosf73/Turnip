@@ -27,6 +27,12 @@
 - GPIO48, WS2812
 - led_strip 3.x에서는 `.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB` 사용함. 옛 `.led_pixel_format`는 빌드 실패함.
 
+### 적외선 수신부 (기존 부품)
+- 빨강(+) → 3V3
+- 검정(−) → GND
+- 하양(IN) → G15
+- 2026-12-19 `tests/ir_remote`로 버튼 19개 수신 확인함
+
 ## 연결 예정
 
 ### 스피커 앰프 (MAX98357A)
@@ -39,9 +45,6 @@
 - 미연결
 
 ### 발 모터 좌·우 (기존 부품)
-- 미연결
-
-### 적외선 수신부 (기존 부품)
 - 미연결
 
 ### 제스처 센서 (모델 미확인)
