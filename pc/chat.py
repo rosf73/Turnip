@@ -30,6 +30,7 @@ DEFAULT_MODEL = "gemma4:12b"
 SEARCH_MODEL = "bge-m3:latest"  # finds notes by meaning
 MAX_HISTORY = 20  # messages remembered besides the personality
 SHORT_QUESTION = 12  # letters; shorter ones ("why?") are searched with the one before
+SELF = "턴입"  # origin of notes about Turnip itself: it simply knows these
 ASKS_ORIGIN = re.compile(r"출처|근거|누가 (그래|그랬|알려|말했)|어디서 (들었|들은|봤|본|알았|나온)")
 
 
@@ -151,6 +152,8 @@ class Turnip:
         prompt = text
         if asks_origin:
             origin = self.origin_of_last_fact() or "없음"
+            if origin == SELF:
+                origin = "너 자신"
             prompt = f"[방금 한 말의 출처]\n{origin}\n\n[친구의 말]\n{text}"
         elif self.found:
             notes = "\n\n".join(note.text for _, note in self.found)
