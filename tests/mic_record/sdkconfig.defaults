@@ -1,0 +1,5 @@
+CONFIG_IDF_TARGET="esp32s3"
+# Faster console so the recording reaches the PC in seconds, not half a minute.
+# Keep in sync with BAUD in record.py.
+CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=460800
