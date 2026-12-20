@@ -33,7 +33,7 @@
 - `pc/tts.py`: 턴입의 목소리. 글자를 소리로 바꿔 PC 스피커로 말한다
 - `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트
 - `pc/persona.md`: 턴입의 성격과 말투
-- `pc/knowledge.py`: 질문과 의미가 가까운 지식 문단을 찾는다
+- `pc/knowledge.py`: 질문과 의미가 가까운 지식 문단과, 상황에 어울리는 옛말을 찾는다
 - `pc/knowledge/turnip/`: 턴입에 대한 사실(캐릭터 설정, 몸과 부품, 사용법). 나머지 `pc/knowledge/`는 커밋하지 않는다
 - `pc/.venv`, `pc/models`, `pc/ollama`: 내려받은 패키지, 모델, 실행 파일. 커밋하지 않는다
 - `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB)

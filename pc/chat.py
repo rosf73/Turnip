@@ -36,8 +36,13 @@ CONTEXT = 8192  # tokens; a different value would load the model again
 KEEP_LOADED = "2h"  # after the last question, so that the next answer is quick
 MAX_HISTORY = 20  # messages remembered besides the personality
 SHORT_QUESTION = 12  # letters; shorter ones ("why?") are searched with the one before
+# Left to itself, the model quotes in every answer.
+SAYING_REST = 2  # answers without a saying after one that could use it
+ASKS_SAYING = re.compile(r"논어|공자|옛말|명언")
+ASKS_ABOUT_SAYING = re.compile(r"원문|한자로|무슨 (뜻|말|소리)|뭔 (뜻|말|소리)")
 SELF = "턴입"  # origin of notes about Turnip itself: it simply knows these
-ASKS_ORIGIN = re.compile(r"출처|근거|누가 (그래|그랬|알려|말했)|어디서 (들었|들은|봤|본|알았|나온)")
+ASKS_ORIGIN = re.compile(r"출처|근거|누가 (그래|그랬|알려|말했)|어디서 (들었|들은|봤|본|알았|나온)"
+                         r"|어디(에)? ?(나온|나오는|적힌)|누가 한 말|누구 말")
 
 
 def request(path, body=None, timeout=300):
@@ -147,6 +152,8 @@ class Turnip:
         self.knowledge = Knowledge(embed, SEARCH_MODEL)
         self.found = []  # notes used for the last answer: [(score, note)]
         self.last_tool = None  # name of the tool that the last answer used
+        self.last_saying = None  # (score, note)
+        self._saying_rest = 0  # answers to go until the next saying
         self.last_fact = None  # (question, answer, notes) that "says who?" refers to
         self.persona = (PC_DIR / "persona.md").read_text(encoding="utf-8")
         self.history = []
@@ -210,6 +217,20 @@ class Turnip:
                     raise RuntimeError(piece["error"])
                 yield piece["message"]["content"]
 
+    def _pick_saying(self, text, question):
+        """Return the saying that this answer may quote, or None."""
+        if self.last_saying and ASKS_ABOUT_SAYING.search(text):
+            return self.last_saying
+        asked = bool(ASKS_SAYING.search(text))
+        if self._saying_rest and not asked:
+            self._saying_rest -= 1
+            return None
+        saying = self.knowledge.find_saying(question, asked)
+        if saying:
+            self.last_saying = saying
+            self._saying_rest = SAYING_REST
+        return saying
+
     def reply(self, text):
         """Yield the answer piece by piece and remember the exchange."""
         tool = self.choose_tool(text)
@@ -218,7 +239,12 @@ class Turnip:
         if len(text) < SHORT_QUESTION and self.history:
             before = next(m["content"] for m in reversed(self.history) if m["role"] == "user")
             question = f"{before} {text}"
-        self.found = [] if asks_origin else self.knowledge.search(question)
+        self.found = []
+        if not asks_origin:
+            self.found = self.knowledge.search(question)
+            saying = self._pick_saying(text, question)
+            if saying:
+                self.found.append(saying)
         self.history.append({"role": "user", "content": text})
         self.history = self.history[-MAX_HISTORY:]
         while self.history[0]["role"] != "user":  # never start in the middle of an exchange
