@@ -21,6 +21,7 @@
 - `main/remote_actions.c`: 리모컨 버튼별 동작 함수
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
 - `pc/stt.py`: 녹음 파일을 글자로 바꾸는 PC용 스크립트
+- `pc/tts.py`: 턴입의 목소리. 글자를 소리로 바꿔 PC 스피커로 말한다
 - `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트
 - `pc/persona.md`: 턴입의 성격과 말투
 - `pc/knowledge.py`: 질문과 의미가 가까운 지식 문단을 찾는다

@@ -4,6 +4,8 @@ Usage, from the project root:
     pc/.venv/Scripts/python pc/chat.py            type messages
     pc/.venv/Scripts/python pc/chat.py -w         answer the newest recording
     pc/.venv/Scripts/python pc/chat.py -w a.wav   answer that recording
+    pc/.venv/Scripts/python pc/chat.py -v F3      speak with another voice
+    pc/.venv/Scripts/python pc/chat.py -q         answer in text only
 
 Turnip's personality is in pc/persona.md, and the facts it can look up are in
 pc/knowledge. The first run downloads the models (about 9 GB) into pc/models.
@@ -180,15 +182,25 @@ class Turnip:
             self.last_fact = (question, answer.strip(), self.found)
 
 
-def say(turnip, text):
+def say(turnip, text, speaker=None):
     start = time.perf_counter()
     first = None
     print("턴입: ", end="", flush=True)
+    if speaker:
+        speaker.start()
     for piece in turnip.reply(text):
         first = first or time.perf_counter()
         print(piece, end="", flush=True)
+        if speaker:
+            speaker.feed(piece)
     end = time.perf_counter()
-    print(f"\n      (첫 글자 {(first or end) - start:.1f}초, 전체 {end - start:.1f}초)")
+    times = f"첫 글자 {(first or end) - start:.1f}초, 전체 {end - start:.1f}초"
+    print(flush=True)
+    if speaker:
+        speaker.finish()
+        if speaker.first_sound:
+            times += f", 첫 소리 {speaker.first_sound - start:.1f}초"
+    print(f"      ({times})")
     if turnip.found:
         print("      찾은 자료: " + ", ".join(f"{note.place} {score:.2f} [{note.origin}]"
                                           for score, note in turnip.found))
@@ -200,10 +212,20 @@ def main():
     parser.add_argument("-w", "--wav", nargs="*", type=Path,
                         help="answer recordings instead of typed messages (default: newest)")
     parser.add_argument("-m", "--model", default=DEFAULT_MODEL)
+    parser.add_argument("-v", "--voice", help="F1-F5 or M1-M5 (default: the one in tts.py)")
+    parser.add_argument("-q", "--quiet", action="store_true", help="do not speak")
     args = parser.parse_args()
     for wav in args.wav or []:
         if not wav.exists():
             sys.exit(f"파일이 없습니다: {wav}")
+
+    speaker = None
+    if not args.quiet:
+        import tts  # slow to import, so only when needed
+        voice = args.voice or tts.DEFAULT_VOICE
+        if voice not in tts.VOICES:
+            sys.exit(f"없는 목소리입니다: {voice} (가능: {', '.join(tts.VOICES)})")
+        speaker = tts.Speaker(voice)
 
     with ollama_server():
         ensure_model(args.model)
@@ -216,11 +238,11 @@ def main():
                 text = stt.transcribe(whisper, wav)
                 print(f"나: {text or '(말소리를 찾지 못했습니다)'}")
                 if text:
-                    say(turnip, text)
+                    say(turnip, text, speaker)
             return
         print("턴입과 대화합니다. 끝내려면 빈 줄에서 Enter를 누르세요.")
         while text := input("나: ").strip():
-            say(turnip, text)
+            say(turnip, text, speaker)
 
 
 if __name__ == "__main__":

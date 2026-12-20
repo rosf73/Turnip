@@ -1,2 +1,3 @@
 faster-whisper==1.2.1
 numpy==2.4.6
+supertonic==1.3.1
