@@ -29,6 +29,7 @@
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
 - `pc/server.py`: 로봇과 연결해 대화하는 PC용 서버 (듣기, 생각하기, 말하기)
 - `pc/stt.py`: 녹음 파일을 글자로 바꾸는 PC용 스크립트
+- `pc/last_words.py`: 서버가 꺼지면 안내를 대신 말한다. 강제로 꺼져도 말하도록 별도 프로그램으로 실행된다
 - `pc/tts.py`: 턴입의 목소리. 글자를 소리로 바꿔 PC 스피커로 말한다
 - `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트
 - `pc/persona.md`: 턴입의 성격과 말투

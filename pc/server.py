@@ -35,6 +35,7 @@ import time
 import numpy as np
 
 import chat
+import last_words
 import stt
 import tts
 from faster_whisper.vad import VadOptions, get_speech_timestamps
@@ -53,6 +54,10 @@ PADDING = 0.3     # seconds kept around the speech
 # Said when quick tool mode starts and ends.
 TOOLS_START = "빠른 도구 사용 모드로 전환합니다."
 TOOLS_END = "빠른 도구 사용 모드 종료합니다."
+# Said when the robot connects.
+SERVER_FOUND = "서버 신호가 감지되었습니다. 오프라인 모드를 해제합니다."
+# Said when this server ends while the robot is connected.
+SERVER_LOST = "서버 통신 감지 실패. 오프라인 모드로 전환합니다."
 
 MOUTH_STEP = 0.06     # seconds
 MOUTH_FULL_RMS = 6000  # loudness of Turnip's voice that opens the mouth fully
@@ -278,6 +283,7 @@ def converse(robot, whisper, turnip, speaker):
         threading.Thread(target=move_mouth, args=(robot, samples, rate), daemon=True).start()
 
     speaker.on_play = on_play
+    speaker.stop()  # or the microphone would hear a notice
     turnip.tools = {tool.name: tool for tool in tools_for(robot)}
     robot.to_open = None
     wait = FIRST_WAIT
@@ -313,6 +319,8 @@ def main():
     speaker = tts.Speaker(args.voice)
     # Made in advance, to be heard the moment the screen changes.
     notices = {True: make_notice(speaker, TOOLS_START), False: make_notice(speaker, TOOLS_END)}
+    greeting = make_notice(speaker, SERVER_FOUND)
+    farewell = last_words.LastWords(tts.to_wav(*make_notice(speaker, SERVER_LOST)))
     with chat.ollama_server():
         chat.ensure_model(chat.DEFAULT_MODEL)
         chat.ensure_model(chat.SEARCH_MODEL)
@@ -328,10 +336,13 @@ def main():
             robot.on_tools = lambda active: speaker.interrupt(*notices[active])
             print("로봇이 연결됐습니다. 리모컨의 녹음 버튼을 누르고 말하세요.", flush=True)
             robot.show(b"i")
+            speaker.interrupt(*greeting)
+            farewell.wanted(True)
             while robot.alive:
                 if robot.talk.wait(0.5):
                     robot.talk.clear()
                     converse(robot, whisper, turnip, speaker)
+            farewell.wanted(False)
             print("로봇과 연결이 끊겼습니다. 다시 기다립니다.", flush=True)
 
 

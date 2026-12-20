@@ -109,6 +109,17 @@ IN_BACKGROUND = 0x0001 | 0x0004  # SND_ASYNC | SND_MEMORY; ends the sound before
 PLAY_DELAY = 0.12  # seconds that the end of a sound comes later than its length
 
 
+def to_wav(samples, rate):
+    """Return the sound as a whole WAV file."""
+    data = io.BytesIO()
+    with wave.open(data, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(rate)
+        file.writeframes(samples.tobytes())
+    return data.getvalue()
+
+
 def load_model():
     if not (MODEL_DIR / "onnx" / "vocoder.onnx").exists():
         from huggingface_hub import snapshot_download
@@ -182,14 +193,14 @@ class Speaker:
             self._cut.set()
             self._start_sound(samples, rate)
 
+    def stop(self):
+        """Stop what is being played and drop the rest of the current answer."""
+        with self._play_lock:
+            self._cut.set()
+            play_sound(None, None, 0)
+
     def _start_sound(self, samples, rate):
-        data = io.BytesIO()
-        with wave.open(data, "wb") as file:
-            file.setnchannels(1)
-            file.setsampwidth(2)
-            file.setframerate(rate)
-            file.writeframes(samples.tobytes())
-        sound = data.getvalue()
+        sound = to_wav(samples, rate)
         if not play_sound(sound, None, IN_BACKGROUND):
             print("\n      (소리를 내지 못했습니다)", flush=True)
         self._playing = sound  # only now is the one before it free
