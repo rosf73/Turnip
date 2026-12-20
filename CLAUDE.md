@@ -13,13 +13,19 @@
 - `main/board_pins.h`: 핀 번호
 - `main/display.c`: LCD 초기화와 그리기 함수
 - `main/face.c`: 표정과 눈 깜빡임
-- `main/offline.c`: PC와 연결되지 않았을 때의 행동 (두리번거리기, 졸기, 깨기, 연결 없음 표시)
+- `main/offline.c`: 대화하지 않을 때의 행동 (두리번거리기, 졸기, 깨기, 연결 없음 표시)
 - `main/mic.c`: 마이크 입력. 사람의 말을 PC의 STT로 전달한다. 로봇이 소리에 직접 반응하는 것은 `wake.c`뿐이다
 - `main/wake.c`: 잠든 동안에만 마이크를 켜서, 가까이에서 크게 부르면 깨운다
+- `main/net.c`: 집 Wi-Fi 연결
+- `main/wifi_secrets.h`: Wi-Fi 이름과 비밀번호. 커밋하지 않고, 내용을 읽거나 출력하지 않는다
+- `main/link.c`: PC 찾기, 연결 유지, 메시지 주고받기 (메시지 형식은 `pc/server.py`에 있다)
+- `main/talk.c`: PC가 들을 때 마이크 소리를 보내고, 대화 중 표정을 정한다
+- `main/high_pass.h`: 마이크 값의 느린 출렁임을 없애는 필터
 - `main/led.c`: 온보드 RGB LED
 - `main/remote.c`: 리모컨 신호를 버튼 코드로 해석
 - `main/remote_actions.c`: 리모컨 버튼별 동작 함수
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
+- `pc/server.py`: 로봇과 연결해 대화하는 PC용 서버 (듣기, 생각하기, 말하기)
 - `pc/stt.py`: 녹음 파일을 글자로 바꾸는 PC용 스크립트
 - `pc/tts.py`: 턴입의 목소리. 글자를 소리로 바꿔 PC 스피커로 말한다
 - `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트
@@ -42,6 +48,8 @@
 idf.py set-target esp32s3
 idf.py build
 ```
+
+Wi-Fi를 쓰려면 `main/wifi_secrets.example.h`를 `main/wifi_secrets.h`로 복사해 이름과 비밀번호를 적는다. (2.4GHz만 지원) 없으면 오프라인 턴입으로 동작한다.
 
 PC용 스크립트는 처음 한 번만 환경을 만든다.
 
@@ -66,6 +74,6 @@ Ollama는 [GitHub 릴리스](https://github.com/ollama/ollama/releases)의 `olla
 
 ## 문서 규칙
 
-- 배선이나 부품이 바뀌면 `pc/knowledge/turnip/body.md`도 함께 고친다. 턴입이 이 내용으로 자기 몸을 설명한다.
+- 배선이나 부품, 표정이 바뀌면 `pc/knowledge/turnip/body.md`도 함께 고친다. 턴입이 이 내용으로 자기 몸을 설명한다.
 - `docs/power-wiring-map.md`에는 배치맵만 기록한다. 연결하지 않은 모듈은 "미연결"로 적고, 연결하면 실제 핀 번호로 바꾼다.
 - `docs/parts-order.md`의 구매결과는 파일 머리말에 적힌 표기 규칙을 따른다. 산 부품에는 "완료" 대신 제품 이름과 사양을 적고 "(필수)"를 뺀다.

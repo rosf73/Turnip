@@ -10,6 +10,8 @@ static i2s_chan_handle_t s_rx_chan;
 
 void mic_init(void) {
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = 8;     // 8 x 32 ms, so that a slow moment
+    chan_cfg.dma_frame_num = 511;  // elsewhere does not lose sound
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, NULL, &s_rx_chan));
 
     i2s_std_config_t std_cfg = {

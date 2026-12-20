@@ -36,6 +36,10 @@ void led_show_awake(void) {
     show(0, 0, 40);
 }
 
+void led_show_listening(void) {
+    show(0, 40, 0);
+}
+
 void led_show_sleep(int64_t now_ms) {
     int t = (int)(now_ms % BREATH_MS);
     int half = BREATH_MS / 2;

@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "high_pass.h"
 #include "mic.h"
 
 // Loudest 32 ms measured after the high-pass: 328k speaking loudly, 167k in a
@@ -21,21 +22,15 @@
 // after this many calm blocks in a row (1 s).
 #define CALM_BLOCKS 31
 
-// The raw signal slowly wanders by several 100k, far below what people can
-// hear. A high-pass at 60 Hz, the same as in tests/mic_record/record.py,
-// removes that and keeps the voice: 1 / (1 + 2 * pi * 60 / 16000).
-#define HIGH_PASS 0.97698f
-
 static const char *TAG = "wake";
 static int s_calm_blocks;
 static int s_loud_blocks;
-static float s_last_in, s_last_out;  // high-pass memory
+static high_pass_t s_filter;
 
 void wake_listen(void) {
     s_calm_blocks = 0;
     s_loud_blocks = 0;
-    s_last_in = 0;
-    s_last_out = 0;
+    s_filter = (high_pass_t){0};
     mic_start();
 }
 
@@ -46,10 +41,8 @@ void wake_stop(void) {
 static double voice_rms(const int32_t *samples, size_t count) {
     double sum_sq = 0;
     for (size_t i = 0; i < count; i++) {
-        float in = (float)samples[i];
-        s_last_out = HIGH_PASS * (s_last_out + in - s_last_in);
-        s_last_in = in;
-        sum_sq += (double)s_last_out * s_last_out;
+        double value = high_pass(&s_filter, (float)samples[i]);
+        sum_sq += value * value;
     }
     return sqrt(sum_sq / count);
 }

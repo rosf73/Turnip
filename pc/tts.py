@@ -122,6 +122,7 @@ class Speaker:
         self.tts = load_model()
         self.style = self.tts.get_voice_style(voice)
         self.first_sound = None  # when the current answer became audible
+        self.on_play = None  # called with (samples, rate) as each sentence starts
         self._pending = ""
         self._texts = queue.Queue()
         self._sounds = queue.Queue()
@@ -188,6 +189,8 @@ class Speaker:
             file.setframerate(rate)
             file.writeframes(samples.tobytes())
         self.first_sound = self.first_sound or time.perf_counter()
+        if self.on_play:
+            self.on_play(samples, rate)
         winsound.PlaySound(data.getvalue(), winsound.SND_MEMORY)
 
 

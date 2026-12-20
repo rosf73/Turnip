@@ -30,6 +30,8 @@ OLLAMA_DIR = PC_DIR / "ollama"
 HOST = "127.0.0.1:11435"  # not Ollama's usual port, to stay clear of other installs
 DEFAULT_MODEL = "gemma4:12b"
 SEARCH_MODEL = "bge-m3:latest"  # finds notes by meaning
+CONTEXT = 8192  # tokens; a different value would load the model again
+KEEP_LOADED = "2h"  # after the last question, so that the next answer is quick
 MAX_HISTORY = 20  # messages remembered besides the personality
 SHORT_QUESTION = 12  # letters; shorter ones ("why?") are searched with the one before
 SELF = "턴입"  # origin of notes about Turnip itself: it simply knows these
@@ -115,6 +117,13 @@ class Turnip:
         self.persona = (PC_DIR / "persona.md").read_text(encoding="utf-8")
         self.history = []
 
+    def warm_up(self):
+        """Load the models now, so that the first answer is not slow."""
+        embed(["준비"])
+        with request("/api/chat", {"model": self.model, "messages": [], "stream": False,
+                                   "options": {"num_ctx": CONTEXT}, "keep_alive": KEEP_LOADED}):
+            pass
+
     def origin_of_last_fact(self):
         """Name where the last answer came from, or None if no note says it.
 
@@ -135,7 +144,7 @@ class Turnip:
             "stream": False,
             "format": {"type": "object", "properties": {"number": {"type": "integer"}},
                        "required": ["number"]},
-            "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 20},
+            "options": {"temperature": 0, "num_ctx": CONTEXT, "num_predict": 20},
         }
         with request("/api/chat", body) as response:
             number = json.loads(json.load(response)["message"]["content"])["number"]
@@ -166,7 +175,8 @@ class Turnip:
             "model": self.model,
             "messages": messages,
             "think": False,  # answer at once instead of reasoning first
-            "options": {"temperature": 0.8, "num_ctx": 8192, "num_predict": 300},
+            "keep_alive": KEEP_LOADED,
+            "options": {"temperature": 0.8, "num_ctx": CONTEXT, "num_predict": 300},
         }
         answer = ""
         with request("/api/chat", body) as response:

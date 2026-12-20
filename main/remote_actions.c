@@ -1,6 +1,7 @@
 #include "remote_actions.h"
 
 #include "esp_log.h"
+#include "link.h"
 
 static const char *TAG = "remote";
 
@@ -77,7 +78,7 @@ static void on_voice_3(void) {
 }
 
 static void on_record(void) {
-    // TODO
+    link_talk();  // ask the PC to listen; without a PC nothing happens
 }
 
 void remote_actions_run(remote_button_t button) {

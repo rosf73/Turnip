@@ -16,6 +16,7 @@
 static offline_state_t s_state;
 static int64_t s_state_ms;        // when the state began
 static int64_t s_active_ms;       // last poke, or the start
+static bool s_connected;
 
 static int s_look_x, s_look_y;    // where the eyes are
 static int s_goal_x, s_goal_y;    // where they are going
@@ -64,12 +65,20 @@ void offline_init(int64_t now_ms, uint32_t seed) {
     srand(seed);
     enter(OFFLINE_NO_LINK, now_ms);  // the first thing it does is look for its brain
     s_active_ms = now_ms;
+    s_connected = false;
     s_look_x = s_look_y = s_goal_x = s_goal_y = 0;
     s_next_look_ms = now_ms + 3000;
 }
 
-offline_state_t offline_update(int64_t now_ms, bool poked, face_pose_t *out_pose) {
+void offline_show_no_link(int64_t now_ms) {
+    if (s_state != OFFLINE_ASLEEP) enter(OFFLINE_NO_LINK, now_ms);
+}
+
+offline_state_t offline_update(int64_t now_ms, bool poked, bool connected,
+                               face_pose_t *out_pose) {
     if (poked) s_active_ms = now_ms;
+    if (s_connected && !connected) offline_show_no_link(now_ms);
+    s_connected = connected;
 
     int64_t in_state_ms = now_ms - s_state_ms;
     int64_t quiet_ms = now_ms - s_active_ms;
@@ -88,10 +97,12 @@ offline_state_t offline_update(int64_t now_ms, bool poked, face_pose_t *out_pose
             if (poked) enter(OFFLINE_STARTLED, now_ms);
             break;
         case OFFLINE_STARTLED:
-            if (in_state_ms >= STARTLED_MS) enter(OFFLINE_NO_LINK, now_ms);
+            if (in_state_ms >= STARTLED_MS) {
+                enter(connected ? OFFLINE_AWAKE : OFFLINE_NO_LINK, now_ms);
+            }
             break;
         case OFFLINE_NO_LINK:
-            if (in_state_ms >= NO_LINK_MS) enter(OFFLINE_AWAKE, now_ms);
+            if (connected || in_state_ms >= NO_LINK_MS) enter(OFFLINE_AWAKE, now_ms);
             break;
     }
 
