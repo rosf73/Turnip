@@ -14,13 +14,18 @@ How the two talk (port 47800):
     (1 letter), a length (2 bytes, little endian) and that many bytes:
         from the robot   T  the talk button was pressed
                          A  sound: 16-bit mono samples at 16 kHz
+                         Q  quick tool mode started (1) or ended (0)
         to the robot     S  what to do: i(dle), l(isten), t(hink), s(peak)
                          M  how far to open the mouth: one byte, 0 to 10
+                         O  open quick tool mode: nothing for its menu, or
+                            the letter of a tool to start and data for it:
+                            l  lottery, 7 numbers with the bonus last
         both ways        P  still here, every second
 """
 
 import argparse
 import queue
+import random
 import socket
 import struct
 import sys
@@ -45,6 +50,10 @@ MAX_SPEECH = 15   # seconds
 CHECK_EVERY = 0.2
 PADDING = 0.3     # seconds kept around the speech
 
+# Said when quick tool mode starts and ends.
+TOOLS_START = "빠른 도구 사용 모드로 전환합니다."
+TOOLS_END = "빠른 도구 사용 모드 종료합니다."
+
 MOUTH_STEP = 0.06     # seconds
 MOUTH_FULL_RMS = 6000  # loudness of Turnip's voice that opens the mouth fully
 
@@ -56,6 +65,10 @@ class Robot:
         self.connection = connection
         self.alive = True
         self.talk = threading.Event()
+        self.interrupted = threading.Event()  # the robot wants no conversation now
+        self.on_tools = lambda active: None  # called when quick tool mode changes
+        self.to_open = None  # for open_tools(), once Turnip has finished speaking
+        self._opened_tool = False
         self.sound = queue.Queue()
         self._lock = threading.Lock()
         connection.settimeout(LOST_AFTER)
@@ -71,7 +84,17 @@ class Robot:
             self.close()
 
     def show(self, state):
-        self.send(b"S", state)
+        if state == b"i" or not self.interrupted.is_set():
+            self.send(b"S", state)
+
+    def open_tools(self):
+        """Do what to_open says: b"" is the menu, anything else starts a tool."""
+        request, self.to_open = self.to_open, None
+        if request is None or self.interrupted.is_set():
+            return
+        # Turnip has just said what comes now, so a tool needs no notice.
+        self._opened_tool = request != b""
+        self.send(b"O", request)
 
     def close(self):
         self.alive = False
@@ -98,7 +121,17 @@ class Robot:
                 if kind == b"A":
                     self.sound.put(np.frombuffer(data[:length // 2 * 2], "<i2"))
                 elif kind == b"T":
+                    self.interrupted.clear()
                     self.talk.set()
+                elif kind == b"Q":
+                    if data == b"\1":
+                        self.interrupted.set()
+                        self.talk.clear()
+                        self.to_open = None
+                        self.show(b"i")
+                    if not self._opened_tool:
+                        self.on_tools(data == b"\1")
+                    self._opened_tool = False
         except OSError:  # includes timeouts and closed connections
             pass
         self.close()
@@ -168,7 +201,7 @@ def listen(robot, wait):
     sound = np.zeros(0, np.float32)
     checked = 0
     quiet_since = time.monotonic()
-    while robot.alive:
+    while robot.alive and not robot.interrupted.is_set():
         try:
             block = robot.sound.get(timeout=0.5)
         except queue.Empty:
@@ -197,21 +230,58 @@ def move_mouth(robot, samples, rate):
     step = int(rate * MOUTH_STEP)
     start = time.perf_counter()
     for number, position in enumerate(range(0, len(samples), step)):
+        if robot.interrupted.is_set():
+            break
         loudness = np.sqrt(np.mean(samples[position:position + step].astype(np.float32) ** 2))
         robot.send(b"M", bytes([min(10, round(loudness / MOUTH_FULL_RMS * 10))]))
         time.sleep(max(0, start + (number + 1) * MOUTH_STEP - time.perf_counter()))
     robot.send(b"M", b"\0")
 
 
+def make_notice(speaker, text):
+    """Return (samples, rate) of the text without the silence before it."""
+    samples, rate = speaker.synthesize(text)
+    start = np.argmax(np.abs(samples.astype(np.int32)) > 300)
+    return samples[max(0, start - rate // 50):], rate
+
+
+def tools_for(robot):
+    """What Turnip can do when asked to. The robot does it after the answer."""
+    def open_menu():
+        robot.to_open = b""
+        return None, "빠른 도구 사용 모드로 바꿨다."
+
+    def draw_lottery():
+        numbers = random.SystemRandom().sample(range(1, 46), 7)
+        robot.to_open = b"l" + bytes(numbers)
+        return ("네 대답이 끝나면 화면에서 추첨이 시작된다. 추첨을 시작한다는 말만 네 말투로 한 문장 "
+                "해라. 무슨 번호가 나올지는 너도 모르니 번호를 말하거나 추천하지 마라.",
+                f"추첨이 끝났다. 나온 번호는 {', '.join(map(str, numbers[:6]))}이고 "
+                f"보너스 번호는 {numbers[6]}이다.")
+
+    return [
+        chat.Tool("빠른 도구 모드 열기",
+                  "화면을 빠른 도구 사용 모드(도구 메뉴)로 바꾼다. "
+                  "예: 빠른 도구 모드로 가줘, 도구 메뉴 열어줘",
+                  open_menu),
+        chat.Tool("로또 추첨",
+                  "로또 번호를 무작위로 뽑아 화면에 보여 준다. "
+                  "예: 로또 추첨해줘, 로또 번호 추천해줘, 로또 도구 열어줘",
+                  draw_lottery),
+    ]
+
+
 def converse(robot, whisper, turnip, speaker):
-    """Talk until nobody answers any more."""
+    """Talk until nobody answers any more or the robot has something else to do."""
     def on_play(samples, rate):
         robot.show(b"s")
         threading.Thread(target=move_mouth, args=(robot, samples, rate), daemon=True).start()
 
     speaker.on_play = on_play
+    turnip.tools = {tool.name: tool for tool in tools_for(robot)}
+    robot.to_open = None
     wait = FIRST_WAIT
-    while robot.alive:
+    while robot.alive and not robot.interrupted.is_set():
         sound = listen(robot, wait)
         if sound is None:
             break
@@ -220,12 +290,16 @@ def converse(robot, whisper, turnip, speaker):
         text = stt.transcribe(whisper, sound)
         print(f"나: {text or '(알아듣지 못했습니다)'}\n"
               f"      (받아쓰기 {time.perf_counter() - start:.1f}초)", flush=True)
-        if text:
+        if text and not robot.interrupted.is_set():
             chat.say(turnip, text, speaker)
+            if robot.to_open is not None:
+                robot.open_tools()
+                break  # quick tool mode has no conversation
             time.sleep(0.3)  # let the last word fade before listening again
         wait = FOLLOW_WAIT
     robot.show(b"i")
-    robot.talk.clear()
+    if not robot.interrupted.is_set():
+        robot.talk.clear()
 
 
 def main():
@@ -237,6 +311,8 @@ def main():
     print("턴입의 두뇌를 준비합니다.", flush=True)
     whisper = stt.load_model("large-v3-turbo")
     speaker = tts.Speaker(args.voice)
+    # Made in advance, to be heard the moment the screen changes.
+    notices = {True: make_notice(speaker, TOOLS_START), False: make_notice(speaker, TOOLS_END)}
     with chat.ollama_server():
         chat.ensure_model(chat.DEFAULT_MODEL)
         chat.ensure_model(chat.SEARCH_MODEL)
@@ -249,6 +325,7 @@ def main():
         print("로봇을 기다립니다. 끝내려면 Ctrl+C를 누르세요.", flush=True)
         while True:
             robot = door.wait_for_robot()
+            robot.on_tools = lambda active: speaker.interrupt(*notices[active])
             print("로봇이 연결됐습니다. 리모컨의 녹음 버튼을 누르고 말하세요.", flush=True)
             robot.show(b"i")
             while robot.alive:

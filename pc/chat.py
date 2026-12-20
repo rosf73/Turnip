@@ -21,6 +21,8 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from knowledge import Knowledge
@@ -104,15 +106,47 @@ def ensure_model(model):
 
 
 def embed(texts):
-    with request("/api/embed", {"model": SEARCH_MODEL, "input": texts}) as response:
+    with request("/api/embed", {"model": SEARCH_MODEL, "input": texts,
+                                "keep_alive": KEEP_LOADED}) as response:
         return json.load(response)["embeddings"]
 
 
+# Deciding this separately is far more reliable than offering the tools while
+# Turnip answers: then it often only says that it does something.
+CHOOSE_TOOL = """친구가 로봇에게 한 말을 보고, 로봇이 지금 실행할 기능을 고른다.
+
+기능
+{tools}
+- 없음: 그 밖의 모든 말
+
+규칙
+- 친구가 그 기능을 지금 해 달라고 로봇에게 시킬 때만 기능을 고른다.
+- 있었던 일, 다른 사람 이야기, 감상, 의견이나 정보를 묻는 말, 기능을 쓰는 방법을 묻는 말은 같은 낱말이 나와도 "없음"이다.
+- [방금 실행한 기능]이 있고 친구가 한 번 더, 또, 다시 해 달라고 하면 그 기능을 고른다.
+- 확실하지 않으면 "없음"이다."""
+NO_TOOL = "없음"
+
+
+@dataclass
+class Tool:
+    """Something Turnip can do when asked to.
+
+    run() does it and returns two texts for the model: what is happening, to
+    answer from now, and what happened, to remember for later questions. The
+    first is None if Turnip should say nothing.
+    """
+    name: str  # in Korean, the model chooses by it
+    description: str
+    run: Callable[[], tuple[str | None, str]]
+
+
 class Turnip:
-    def __init__(self, model):
+    def __init__(self, model, tools=()):
         self.model = model
+        self.tools = {tool.name: tool for tool in tools}
         self.knowledge = Knowledge(embed, SEARCH_MODEL)
         self.found = []  # notes used for the last answer: [(score, note)]
+        self.last_tool = None  # name of the tool that the last answer used
         self.last_fact = None  # (question, answer, notes) that "says who?" refers to
         self.persona = (PC_DIR / "persona.md").read_text(encoding="utf-8")
         self.history = []
@@ -150,15 +184,45 @@ class Turnip:
             number = json.loads(json.load(response)["message"]["content"])["number"]
         return notes[number - 1][1].origin if 1 <= number <= len(notes) else None
 
+    def choose_tool(self, text):
+        """Return the tool that the friend asks for now, or None."""
+        if not self.tools:
+            return None
+        tools = "\n".join(f"- {tool.name}: {tool.description}" for tool in self.tools.values())
+        last = f"[방금 실행한 기능]\n{self.last_tool}\n\n" if self.last_tool else ""
+        body = {
+            "model": self.model,
+            "messages": [{"role": "system", "content": CHOOSE_TOOL.format(tools=tools)},
+                         {"role": "user", "content": f"{last}[친구의 말]\n{text}"}],
+            "think": False,
+            "keep_alive": KEEP_LOADED,
+            "format": {"type": "string", "enum": [NO_TOOL, *self.tools]},
+            "options": {"temperature": 0, "num_ctx": CONTEXT, "num_predict": 20},
+        }
+        return self.tools.get("".join(self._stream(body)).strip().strip('"'))
+
+    def _stream(self, body):
+        """Yield an answer of the model piece by piece."""
+        with request("/api/chat", body) as response:
+            for line in response:
+                piece = json.loads(line)
+                if "error" in piece:
+                    raise RuntimeError(piece["error"])
+                yield piece["message"]["content"]
+
     def reply(self, text):
         """Yield the answer piece by piece and remember the exchange."""
+        tool = self.choose_tool(text)
         asks_origin = bool(self.last_fact and ASKS_ORIGIN.search(text))
         question = text
         if len(text) < SHORT_QUESTION and self.history:
-            question = f"{self.history[-2]['content']} {text}"
+            before = next(m["content"] for m in reversed(self.history) if m["role"] == "user")
+            question = f"{before} {text}"
         self.found = [] if asks_origin else self.knowledge.search(question)
         self.history.append({"role": "user", "content": text})
         self.history = self.history[-MAX_HISTORY:]
+        while self.history[0]["role"] != "user":  # never start in the middle of an exchange
+            self.history.pop(0)
         # Notes go with this question only; the history keeps just the words.
         prompt = text
         if asks_origin:
@@ -178,15 +242,20 @@ class Turnip:
             "keep_alive": KEEP_LOADED,
             "options": {"temperature": 0.8, "num_ctx": CONTEXT, "num_predict": 300},
         }
+        self.last_tool = tool.name if tool else None
+        if tool:
+            now, later = tool.run()
+            call = {"role": "assistant", "content": "", "tool_calls": [
+                {"function": {"name": tool.name, "arguments": {}}}]}
+            result = {"role": "tool", "tool_name": tool.name}
+            self.history += [call, result | {"content": later}]
+            if now is None:
+                return
+            body["messages"] = [*messages, call, result | {"content": now}]
         answer = ""
-        with request("/api/chat", body) as response:
-            for line in response:
-                piece = json.loads(line)
-                if "error" in piece:
-                    raise RuntimeError(piece["error"])
-                content = piece["message"]["content"]
-                answer += content
-                yield content
+        for content in self._stream(body):
+            answer += content
+            yield content
         self.history.append({"role": "assistant", "content": answer.strip()})
         if not asks_origin:
             self.last_fact = (question, answer.strip(), self.found)

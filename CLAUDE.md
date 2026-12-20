@@ -21,9 +21,11 @@
 - `main/link.c`: PC 찾기, 연결 유지, 메시지 주고받기 (메시지 형식은 `pc/server.py`에 있다)
 - `main/talk.c`: PC가 들을 때 마이크 소리를 보내고, 대화 중 표정을 정한다
 - `main/high_pass.h`: 마이크 값의 느린 출렁임을 없애는 필터
+- `main/lottery.c`: 로또 추첨 화면. `tools.c`의 첫 번째 도구다
+- `main/tools.c`: 빠른 도구 사용 모드. 2x2 메뉴와 리모컨 조작. 말로 시킨 도구도 여기서 연다. 새 도구는 `s_places`에, 말로도 시키려면 `pc/server.py`의 `tools_for()`에도 추가한다
 - `main/led.c`: 온보드 RGB LED
 - `main/remote.c`: 리모컨 신호를 버튼 코드로 해석
-- `main/remote_actions.c`: 리모컨 버튼별 동작 함수
+- `main/remote_actions.c`: 친구 모드(얼굴과 대화)에서 리모컨 버튼별 동작 함수
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
 - `pc/server.py`: 로봇과 연결해 대화하는 PC용 서버 (듣기, 생각하기, 말하기)
 - `pc/stt.py`: 녹음 파일을 글자로 바꾸는 PC용 스크립트
@@ -31,7 +33,7 @@
 - `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트
 - `pc/persona.md`: 턴입의 성격과 말투
 - `pc/knowledge.py`: 질문과 의미가 가까운 지식 문단을 찾는다
-- `pc/knowledge/turnip/`: 턴입에 대한 사실(캐릭터 설정, 몸과 부품). 나머지 `pc/knowledge/`는 커밋하지 않는다
+- `pc/knowledge/turnip/`: 턴입에 대한 사실(캐릭터 설정, 몸과 부품, 사용법). 나머지 `pc/knowledge/`는 커밋하지 않는다
 - `pc/.venv`, `pc/models`, `pc/ollama`: 내려받은 패키지, 모델, 실행 파일. 커밋하지 않는다
 - `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB)
 - `docs/power-wiring-map.md`: 현재 배선 상태
@@ -75,5 +77,6 @@ Ollama는 [GitHub 릴리스](https://github.com/ollama/ollama/releases)의 `olla
 ## 문서 규칙
 
 - 배선이나 부품, 표정이 바뀌면 `pc/knowledge/turnip/body.md`도 함께 고친다. 턴입이 이 내용으로 자기 몸을 설명한다.
+- 사용 방법(버튼, 모드, 도구, 대화 방식)이 바뀌거나 새로 생기면 `pc/knowledge/turnip/usage.md`에도 기록한다. 턴입이 자기 사용법을 모두 알고 있어야 한다.
 - `docs/power-wiring-map.md`에는 배치맵만 기록한다. 연결하지 않은 모듈은 "미연결"로 적고, 연결하면 실제 핀 번호로 바꾼다.
 - `docs/parts-order.md`의 구매결과는 파일 머리말에 적힌 표기 규칙을 따른다. 산 부품에는 "완료" 대신 제품 이름과 사양을 적고 "(필수)"를 뺀다.

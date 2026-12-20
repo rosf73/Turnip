@@ -27,4 +27,9 @@ void display_draw_line(int x0, int y0, int x1, int y1, int thick, uint16_t color
 // Lower half of an ellipse: flat top edge at y = top, round bottom.
 void display_fill_bowl(int cx, int top, int rx, int ry, uint16_t color);
 
+// Number from 0 to 99 in blocky digits, centred on (cx, cy). A digit is
+// 5 x 7 dots and a dot is scale x scale pixels.
+void display_draw_number(int cx, int cy, int number, int scale, uint16_t color);
+
+// Returns once the picture is on the screen.
 void display_flush(void);

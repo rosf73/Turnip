@@ -23,6 +23,7 @@
 static int64_t s_start_us;
 static face_pose_t s_last_pose;
 static bool s_last_blink;
+static bool s_refresh;
 
 static void draw_eye(int x, int y, face_eyes_t eyes, bool blink, uint16_t line) {
     switch (eyes) {
@@ -117,12 +118,20 @@ void face_init(void) {
     s_start_us = esp_timer_get_time();
 }
 
+void face_refresh(void) {
+    s_refresh = true;
+}
+
 void face_update(const face_pose_t *pose) {
     int64_t t_ms = (esp_timer_get_time() - s_start_us) / 1000;
     bool blink = pose->eyes == FACE_EYES_ROUND &&
                  (t_ms % BLINK_PERIOD_MS) < BLINK_LENGTH_MS;
     // Every member is int-sized, so there is no padding to upset memcmp.
-    if (memcmp(pose, &s_last_pose, sizeof(*pose)) == 0 && blink == s_last_blink) return;
+    if (!s_refresh && memcmp(pose, &s_last_pose, sizeof(*pose)) == 0 &&
+        blink == s_last_blink) {
+        return;
+    }
+    s_refresh = false;
 
     draw_face(pose, blink);
     s_last_pose = *pose;

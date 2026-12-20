@@ -25,6 +25,19 @@ link_state_t link_state(void);
 // How far the mouth should be open, 0..10.
 int link_mouth(void);
 
+// What the PC wants to open in quick tool mode; see tools_open().
+typedef struct {
+    uint8_t length;
+    uint8_t data[15];
+} link_tools_t;
+
+// Returns true once for each time the PC asks for quick tool mode.
+bool link_take_tools(link_tools_t *out);
+
+// Tells the PC that quick tool mode starts or ends. It announces that and, at
+// the start, ends the conversation.
+void link_tools_mode(bool active);
+
 // Asks for a conversation. Returns false if not connected.
 bool link_talk(void);
 

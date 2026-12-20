@@ -1,4 +1,5 @@
-// What the robot does for each remote button.
+// What the robot does for each remote button in friend mode. In quick tool
+// mode the buttons go to tools.h.
 #pragma once
 
 #include "remote.h"

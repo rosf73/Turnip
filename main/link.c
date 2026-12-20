@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lwip/inet.h"
@@ -23,7 +24,7 @@
 #define PORT 47800
 #define HEADER 3        // type (1), length (2)
 #define MAX_SEND 1024
-#define MAX_RECEIVE 16  // the PC sends at most one byte of data
+#define MAX_RECEIVE 16
 #define LOST_AFTER_MS 5000
 #define ALIVE_EVERY_MS 1000
 #define RETRY_MS 2000
@@ -36,6 +37,7 @@ static uint8_t s_out[HEADER + MAX_SEND];
 static atomic_bool s_connected;
 static atomic_int s_state;
 static atomic_int s_mouth;
+static QueueHandle_t s_tools;
 
 static int64_t now_ms(void) {
     return esp_timer_get_time() / 1000;
@@ -131,6 +133,10 @@ static void on_message(char type, const uint8_t *data, size_t length) {
         atomic_store(&s_connected, true);  // its first message shows it is our PC
     } else if (type == 'M' && length == 1) {
         atomic_store(&s_mouth, data[0] > 10 ? 10 : data[0]);
+    } else if (type == 'O' && length <= sizeof(((link_tools_t *)0)->data)) {
+        link_tools_t tools = {.length = length};
+        memcpy(tools.data, data, length);
+        xQueueOverwrite(s_tools, &tools);
     }
     // 'P' only shows that the PC is still there.
 }
@@ -189,7 +195,8 @@ static void link_task(void *arg) {
 
 void link_start(void) {
     s_send_lock = xSemaphoreCreateMutex();
-    ESP_ERROR_CHECK(s_send_lock ? ESP_OK : ESP_ERR_NO_MEM);
+    s_tools = xQueueCreate(1, sizeof(link_tools_t));
+    ESP_ERROR_CHECK(s_send_lock && s_tools ? ESP_OK : ESP_ERR_NO_MEM);
     xTaskCreate(link_task, "link", 4096, NULL, 5, NULL);
 }
 
@@ -203,6 +210,15 @@ link_state_t link_state(void) {
 
 int link_mouth(void) {
     return atomic_load(&s_mouth);
+}
+
+bool link_take_tools(link_tools_t *out) {
+    return s_tools != NULL && xQueueReceive(s_tools, out, 0) == pdTRUE;
+}
+
+void link_tools_mode(bool active) {
+    uint8_t data = active;
+    if (link_connected()) send_message('Q', &data, 1);
 }
 
 bool link_talk(void) {

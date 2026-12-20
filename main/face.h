@@ -38,5 +38,8 @@ typedef struct {
 // Draws the resting face and starts the blink timer.
 void face_init(void);
 
+// Makes the next face_update() redraw, after something else was on the screen.
+void face_refresh(void);
+
 // Call regularly; redraws only when the pose or the blink changed.
 void face_update(const face_pose_t *pose);

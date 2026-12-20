@@ -9,6 +9,7 @@ runs on the CPU of this PC, so the text never leaves it.
 """
 
 import argparse
+import ctypes
 import io
 import os
 import queue
@@ -17,7 +18,6 @@ import sys
 import threading
 import time
 import wave
-import winsound
 from pathlib import Path
 
 MODELS_DIR = Path(__file__).resolve().parent / "models"
@@ -102,6 +102,13 @@ def to_hangul(text):
     return WORD.sub(word, NUMBER.sub(number, text))
 
 
+# winsound can only play sound from memory until its end, so ask Windows itself.
+play_sound = ctypes.WinDLL("winmm").PlaySoundW
+play_sound.argtypes = (ctypes.c_char_p, ctypes.c_void_p, ctypes.c_uint32)
+IN_BACKGROUND = 0x0001 | 0x0004  # SND_ASYNC | SND_MEMORY; ends the sound before it
+PLAY_DELAY = 0.12  # seconds that the end of a sound comes later than its length
+
+
 def load_model():
     if not (MODEL_DIR / "onnx" / "vocoder.onnx").exists():
         from huggingface_hub import snapshot_download
@@ -124,6 +131,9 @@ class Speaker:
         self.first_sound = None  # when the current answer became audible
         self.on_play = None  # called with (samples, rate) as each sentence starts
         self._pending = ""
+        self._cut = threading.Event()  # the rest of the current answer is not wanted
+        self._play_lock = threading.Lock()
+        self._playing = None  # Windows reads the sound from here while it plays
         self._texts = queue.Queue()
         self._sounds = queue.Queue()
         self.synthesize("준비.")  # the first run is slower than the others
@@ -144,6 +154,7 @@ class Speaker:
         return samples, round(self.tts.sample_rate * PITCH)
 
     def start(self):
+        self._cut.clear()
         self.first_sound = None
         self._pending = ""
 
@@ -165,6 +176,24 @@ class Speaker:
         while self._texts.unfinished_tasks or self._sounds.unfinished_tasks:
             time.sleep(0.02)
 
+    def interrupt(self, samples, rate):
+        """Play this at once and drop the rest of the current answer."""
+        with self._play_lock:
+            self._cut.set()
+            self._start_sound(samples, rate)
+
+    def _start_sound(self, samples, rate):
+        data = io.BytesIO()
+        with wave.open(data, "wb") as file:
+            file.setnchannels(1)
+            file.setsampwidth(2)
+            file.setframerate(rate)
+            file.writeframes(samples.tobytes())
+        sound = data.getvalue()
+        if not play_sound(sound, None, IN_BACKGROUND):
+            print("\n      (소리를 내지 못했습니다)", flush=True)
+        self._playing = sound  # only now is the one before it free
+
     def _worker(self, work, source):
         while True:
             item = source.get()
@@ -176,22 +205,22 @@ class Speaker:
                 source.task_done()
 
     def _make_sound(self, text):
+        if self._cut.is_set():
+            return
         samples, rate = self.synthesize(text)
         if len(samples):
             self._sounds.put((samples, rate))
 
     def _play(self, sound):
         samples, rate = sound
-        data = io.BytesIO()
-        with wave.open(data, "wb") as file:
-            file.setnchannels(1)
-            file.setsampwidth(2)
-            file.setframerate(rate)
-            file.writeframes(samples.tobytes())
+        with self._play_lock:
+            if self._cut.is_set():
+                return
+            self._start_sound(samples, rate)
         self.first_sound = self.first_sound or time.perf_counter()
         if self.on_play:
             self.on_play(samples, rate)
-        winsound.PlaySound(data.getvalue(), winsound.SND_MEMORY)
+        self._cut.wait(len(samples) / rate + PLAY_DELAY)
 
 
 def main():

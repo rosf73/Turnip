@@ -14,6 +14,8 @@
 #include "esp_lcd_gc9a01.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 // If colours look scrambled on your module, flip this to 0.
 #define TURNIP_SWAP_BYTES 1
@@ -22,6 +24,14 @@
 
 static esp_lcd_panel_handle_t s_panel;
 static uint16_t *s_fb;  // 240x240 RGB565 in PSRAM
+static SemaphoreHandle_t s_sent;
+
+static bool on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *event,
+                    void *user_data) {
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_sent, &woken);
+    return woken == pdTRUE;
+}
 
 static void panel_init(void) {
     spi_bus_config_t bus_cfg = {
@@ -43,6 +53,7 @@ static void panel_init(void) {
         .lcd_param_bits = 8,
         .spi_mode = 0,
         .trans_queue_depth = 10,
+        .on_color_trans_done = on_sent,
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)SPI2_HOST,
                                              &io_cfg, &io));
@@ -57,15 +68,17 @@ static void panel_init(void) {
     ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
     ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel, TURNIP_INVERT_COLOR));
-    // Module is mounted upside down: mirroring both axes turns it 180 degrees.
-    ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, true, true));
+    // This panel is normally mirrored in x. It is mounted upside down, which
+    // needs the opposite in both axes.
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, false, true));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
 }
 
 esp_err_t display_init(void) {
     s_fb = heap_caps_malloc(LCD_W * LCD_H * sizeof(uint16_t),
                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (s_fb == NULL) return ESP_ERR_NO_MEM;
+    s_sent = xSemaphoreCreateBinary();
+    if (s_fb == NULL || s_sent == NULL) return ESP_ERR_NO_MEM;
 
     panel_init();
     return ESP_OK;
@@ -127,6 +140,34 @@ void display_fill_bowl(int cx, int top, int rx, int ry, uint16_t color) {
     }
 }
 
+void display_draw_number(int cx, int cy, int number, int scale, uint16_t color) {
+    static const uint8_t digits[10][7] = {  // one row per byte, leftmost dot = 0x10
+        {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
+        {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}, {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E},
+        {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E},
+        {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08},
+        {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}, {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C},
+    };
+    int count = number >= 10 ? 2 : 1;
+    int left = cx - (count * 6 - 1) * scale / 2;
+    int top = cy - 7 * scale / 2;
+    for (int i = 0; i < count; i++) {
+        const uint8_t *rows = digits[(i == count - 1 ? number : number / 10) % 10];
+        for (int y = 0; y < 7 * scale; y++) {
+            for (int x = 0; x < 5 * scale; x++) {
+                if (!(rows[y / scale] & (0x10 >> (x / scale)))) continue;
+                int px = left + i * 6 * scale + x, py = top + y;
+                if (px >= 0 && px < LCD_W && py >= 0 && py < LCD_H) {
+                    s_fb[py * LCD_W + px] = color;
+                }
+            }
+        }
+    }
+}
+
 void display_flush(void) {
     ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(s_panel, 0, 0, LCD_W, LCD_H, s_fb));
+    // It is sent in the background; drawing the next picture too soon would
+    // mix the two.
+    xSemaphoreTake(s_sent, portMAX_DELAY);
 }

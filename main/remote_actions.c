@@ -2,6 +2,7 @@
 
 #include "esp_log.h"
 #include "link.h"
+#include "tools.h"
 
 static const char *TAG = "remote";
 
@@ -38,7 +39,7 @@ static void on_volume_down(void) {
 }
 
 static void on_123_321(void) {
-    // TODO
+    tools_enter();
 }
 
 static void on_dance_1(void) {
