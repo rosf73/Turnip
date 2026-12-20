@@ -33,12 +33,16 @@ def load_model(name):
     return WhisperModel(str(path), device="cpu", compute_type="int8", cpu_threads=threads)
 
 
-def transcribe(model, sound, language="ko"):
-    """sound: path of a WAV file, or 16 kHz samples from -1 to 1."""
+def transcribe(model, sound, language="ko", prompt=None):
+    """sound: path of a WAV file, or 16 kHz samples from -1 to 1.
+
+    prompt: text that might have come just before, to show how names are spelled.
+    """
     if isinstance(sound, Path):
         sound = str(sound)
     # The voice filter drops silence, where Whisper tends to invent sentences.
-    segments, _ = model.transcribe(sound, language=language, vad_filter=True)
+    segments, _ = model.transcribe(sound, language=language, vad_filter=True,
+                                   initial_prompt=prompt)
     return " ".join(segment.text.strip() for segment in segments)
 
 

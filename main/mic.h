@@ -1,6 +1,6 @@
-// INMP441 I2S microphone. Its job is to pass speech on to the PC, which turns
-// it into text. The one thing the robot itself reacts to is a loud call while
-// it sleeps (wake.h).
+// INMP441 I2S microphone. Only talk.c uses it: its job is to pass speech on to
+// the PC, which turns it into text. The one thing the robot itself reacts to is
+// a loud call while it sleeps (wake.h).
 #pragma once
 
 #include <stddef.h>

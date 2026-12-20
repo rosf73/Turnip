@@ -136,9 +136,10 @@ NO_TOOL = "없음"
 class Tool:
     """Something Turnip can do when asked to.
 
-    run() does it and returns two texts for the model: what is happening, to
+    run() prepares it and returns two texts for the model: what is happening, to
     answer from now, and what happened, to remember for later questions. The
-    first is None if Turnip should say nothing.
+    first is None if Turnip should say nothing. The answer may still be thrown
+    away, so run() must not do anything yet that cannot be undone.
     """
     name: str  # in Korean, the model chooses by it
     description: str
@@ -207,6 +208,15 @@ class Turnip:
             "options": {"temperature": 0, "num_ctx": CONTEXT, "num_predict": 20},
         }
         return self.tools.get("".join(self._stream(body)).strip().strip('"'))
+
+    def save(self):
+        """Return what restore() needs to forget the answers given from now on."""
+        kept = ("found", "last_tool", "last_saying", "_saying_rest", "last_fact")
+        return {name: getattr(self, name) for name in kept} | {"history": list(self.history)}
+
+    def restore(self, saved):
+        for name, value in saved.items():
+            setattr(self, name, value)
 
     def _stream(self, body):
         """Yield an answer of the model piece by piece."""
@@ -306,6 +316,11 @@ def say(turnip, text, speaker=None):
         if speaker.first_sound:
             times += f", 첫 소리 {speaker.first_sound - start:.1f}초"
     print(f"      ({times})")
+    print_notes(turnip)
+
+
+def print_notes(turnip):
+    """Print which notes the last answer had to go by."""
     if turnip.found:
         print("      찾은 자료: " + ", ".join(f"{note.place} {score:.2f} [{note.origin}]"
                                           for score, note in turnip.found))

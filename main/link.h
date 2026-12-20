@@ -9,8 +9,9 @@
 // What the PC wants the robot to do.
 typedef enum {
     LINK_IDLE,
-    LINK_LISTEN,  // send what the microphone hears
-    LINK_THINK,
+    LINK_WAIT,    // send sound, in case someone calls Turnip by its name
+    LINK_LISTEN,  // send sound: someone is talking with Turnip
+    LINK_THINK,   // send sound: they may go on talking until Turnip answers
     LINK_SPEAK,
 } link_state_t;
 

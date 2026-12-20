@@ -124,7 +124,8 @@ static int open_connection(const struct sockaddr_in *server) {
 
 static void on_message(char type, const uint8_t *data, size_t length) {
     if (type == 'S' && length == 1) {
-        link_state_t state = data[0] == 'l'   ? LINK_LISTEN
+        link_state_t state = data[0] == 'w'   ? LINK_WAIT
+                             : data[0] == 'l' ? LINK_LISTEN
                              : data[0] == 't' ? LINK_THINK
                              : data[0] == 's' ? LINK_SPEAK
                                               : LINK_IDLE;

@@ -1,11 +1,12 @@
-// Wakes Turnip up when someone calls loudly, close to the microphone.
-// The microphone is on only between wake_listen() and wake_stop().
+// Recognizes a loud call, close to the microphone, that wakes Turnip up.
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 
-void wake_listen(void);
-void wake_stop(void);
+// Call when the microphone or the sleep starts.
+void wake_reset(void);
 
-// Waits for the next 32 ms of sound; true when it was a wake-up call.
-bool wake_heard(void);
+// samples: the next 32 ms from talk.c, after the high-pass. True when they
+// complete a wake-up call.
+bool wake_heard(const float *samples, size_t count);

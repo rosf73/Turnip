@@ -141,6 +141,7 @@ class Speaker:
         self.style = self.tts.get_voice_style(voice)
         self.first_sound = None  # when the current answer became audible
         self.on_play = None  # called with (samples, rate) as each sentence starts
+        self.may_start = lambda: True  # asked once before the first sound of an answer
         self._pending = ""
         self._cut = threading.Event()  # the rest of the current answer is not wanted
         self._play_lock = threading.Lock()
@@ -199,6 +200,10 @@ class Speaker:
             self._cut.set()
             play_sound(None, None, 0)
 
+    def drop(self):
+        """Keep the rest of the current answer from being played."""
+        self._cut.set()
+
     def _start_sound(self, samples, rate):
         sound = to_wav(samples, rate)
         if not play_sound(sound, None, IN_BACKGROUND):
@@ -224,6 +229,8 @@ class Speaker:
 
     def _play(self, sound):
         samples, rate = sound
+        if not self.first_sound and not self._cut.is_set() and not self.may_start():
+            self.drop()
         with self._play_lock:
             if self._cut.is_set():
                 return

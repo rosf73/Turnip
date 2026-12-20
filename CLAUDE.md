@@ -14,12 +14,12 @@
 - `main/display.c`: LCD 초기화와 그리기 함수
 - `main/face.c`: 표정과 눈 깜빡임
 - `main/offline.c`: 대화하지 않을 때의 행동 (두리번거리기, 졸기, 깨기, 연결 없음 표시)
-- `main/mic.c`: 마이크 입력. 사람의 말을 PC의 STT로 전달한다. 로봇이 소리에 직접 반응하는 것은 `wake.c`뿐이다
-- `main/wake.c`: 잠든 동안에만 마이크를 켜서, 가까이에서 크게 부르면 깨운다
+- `main/mic.c`: 마이크 입력. 사람의 말을 PC의 STT로 전달한다. 로봇이 소리에 직접 반응하는 것은 `wake.c`뿐이다. `talk.c`만 쓴다
+- `main/wake.c`: 잠든 동안 가까이에서 크게 부르는 소리를 알아낸다 (PC 없이도 동작)
 - `main/net.c`: 집 Wi-Fi 연결
 - `main/wifi_secrets.h`: Wi-Fi 이름과 비밀번호. 커밋하지 않고, 내용을 읽거나 출력하지 않는다
 - `main/link.c`: PC 찾기, 연결 유지, 메시지 주고받기 (메시지 형식은 `pc/server.py`에 있다)
-- `main/talk.c`: PC가 들을 때 마이크 소리를 보내고, 대화 중 표정을 정한다
+- `main/talk.c`: 마이크를 켜고 끄며, PC가 원할 때(이름을 기다릴 때, 들을 때, 생각할 때) 소리를 보내고, 대화 중 표정을 정한다
 - `main/high_pass.h`: 마이크 값의 느린 출렁임을 없애는 필터
 - `main/lottery.c`: 로또 추첨 화면. `tools.c`의 첫 번째 도구다
 - `main/tools.c`: 빠른 도구 사용 모드. 2x2 메뉴와 리모컨 조작. 말로 시킨 도구도 여기서 연다. 새 도구는 `s_places`에, 말로도 시키려면 `pc/server.py`의 `tools_for()`에도 추가한다
@@ -27,7 +27,7 @@
 - `main/remote.c`: 리모컨 신호를 버튼 코드로 해석
 - `main/remote_actions.c`: 친구 모드(얼굴과 대화)에서 리모컨 버튼별 동작 함수
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
-- `pc/server.py`: 로봇과 연결해 대화하는 PC용 서버 (듣기, 생각하기, 말하기)
+- `pc/server.py`: 로봇과 연결해 대화하는 PC용 서버 (이름 알아듣기, 듣기, 생각하기, 말하기)
 - `pc/stt.py`: 녹음 파일을 글자로 바꾸는 PC용 스크립트
 - `pc/last_words.py`: 서버가 꺼지면 안내를 대신 말한다. 강제로 꺼져도 말하도록 별도 프로그램으로 실행된다
 - `pc/tts.py`: 턴입의 목소리. 글자를 소리로 바꿔 PC 스피커로 말한다
@@ -73,6 +73,7 @@ Ollama는 [GitHub 릴리스](https://github.com/ollama/ollama/releases)의 `olla
 ## 대화 데이터
 
 - 녹음, 받아 적은 글, 대화 원본, 요약, 기억은 모두 로컬에만 저장한다. 커밋하거나 외부 서비스로 보내지 않는다.
+- 턴입을 부르지 않은 말은 출력하거나 저장하지 않고 바로 버린다.
 - 문서, 코드, 커밋 메시지에 실제 대화 내용을 예시로 쓰지 않는다.
 
 ## 문서 규칙
