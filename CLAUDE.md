@@ -38,6 +38,7 @@
 - `pc/.venv`, `pc/models`, `pc/ollama`: 내려받은 패키지, 모델, 실행 파일. 커밋하지 않는다
 - `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB)
 - `docs/power-wiring-map.md`: 현재 배선 상태
+- `docs/soldering-checklist.md`: 전원부와 부품 납땜 순서, 단계마다 확인할 것
 - `docs/parts-order.md`: 부품 주문 현황
 - `docs/parts-and-roadmap.md`: 부품 후보 비교와 작업 순서
 - `docs/remote-controller.md`: 리모컨 버튼별 기능과 신호
