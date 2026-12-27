@@ -5,7 +5,7 @@ Usage, from the project root:
 
 The robot finds this PC on the home Wi-Fi by itself. Call Turnip by its name,
 together with what you want to say or alone, or press the record button of the
-remote; the answer comes from the PC speakers. After an answer Turnip keeps
+remote; the answer comes from the robot's speaker. After an answer Turnip keeps
 listening for a moment, so a conversation needs only one call.
 
 To notice its name this PC turns everything the robot hears into text. What was
@@ -19,10 +19,16 @@ How the two talk (port 47800):
         from the robot   T  the talk button was pressed
                          A  sound: 16-bit mono samples at 16 kHz
                          Q  quick tool mode started (1) or ended (0)
+                         E  the sound with this number has been played
         to the robot     S  what to do: i(dle), w(ait for its name),
                             l(isten), t(hink), s(peak). It sends sound in
                             w, l and t
-                         M  how far to open the mouth: one byte, 0 to 10
+                         V  a piece of Turnip's voice: 16-bit mono samples
+                            at 32 kHz, sent faster than they are played
+                         E  the voice ends here; its number, 1 to 255
+                         X  stop the voice and forget the rest of it
+                         F  a piece of what to say once this PC is gone,
+                            like V; an empty one after the last piece
                          O  open quick tool mode: nothing for its menu, or
                             the letter of a tool to start and data for it:
                             l  lottery, 7 numbers with the bonus last
@@ -42,19 +48,23 @@ import time
 import numpy as np
 
 import chat
-import last_words
 import stt
 import tts
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 
 PORT = 47800
 RATE = 16000
+VOICE_RATE = 32000  # the same as in main/voice.h, where it says what is possible
+VOICE_PIECE = 1024  # bytes, the most that the robot takes at once
+VOICE_LATE = 5  # seconds after which the robot must have played a sound
 LOST_AFTER = 6  # seconds without a word from the robot
 
 FIRST_WAIT = 8    # seconds to wait for someone to start speaking
 FOLLOW_WAIT = 5   # the same, after an answer
 END_SILENCE = 1.2  # seconds of silence that end what someone says; people pause up to 0.9
 MAX_SPEECH = 60   # seconds
+CHECK_CALL = 15   # seconds of talk after which to look for the name without waiting for its end
+CALL_OVERLAP = 2  # seconds of it looked at again, as the name may be cut in two
 CHECK_EVERY = 0.2
 CHECK_LAST = 4    # seconds of sound looked at each time
 PADDING = 0.3     # seconds kept around the speech
@@ -76,11 +86,68 @@ TOOLS_START = "빠른 도구 사용 모드로 전환합니다."
 TOOLS_END = "빠른 도구 사용 모드 종료합니다."
 # Said when the robot connects.
 SERVER_FOUND = "서버 신호가 감지되었습니다. 오프라인 모드를 해제합니다."
-# Said when this server ends while the robot is connected.
+# Said by the robot alone when it loses this server, so it gets it in advance.
 SERVER_LOST = "서버 통신 감지 실패. 오프라인 모드로 전환합니다."
 
-MOUTH_STEP = 0.06     # seconds
-MOUTH_FULL_RMS = 6000  # loudness of Turnip's voice that opens the mouth fully
+
+def for_robot(samples, rate):
+    """Return the sound the way the robot plays it."""
+    count = round(len(samples) * VOICE_RATE / rate)
+    # Leaves out what is too high for the lower rate instead of distorting it.
+    spectrum = np.fft.rfft(samples)[:count // 2 + 1]
+    sound = np.fft.irfft(spectrum, count) * (count / len(samples))
+    return np.clip(sound, -32768, 32767).astype("<i2").tobytes()
+
+
+class RobotSpeaker:
+    """Where Turnip's voice comes out: the speaker of the robot. See tts.PcSpeakers."""
+
+    def __init__(self, robot):
+        self._robot = robot
+        self._lock = threading.Lock()
+        self._number = 0  # of the newest sound
+        self._over = threading.Event()  # it has been played, or will not be
+        self._latest = 0  # when it must be over
+
+    def play(self, samples, rate):
+        sound = for_robot(samples, rate)
+        with self._lock:
+            number = self._next()
+            self._over.clear()
+            self._latest = time.perf_counter() + len(samples) / rate + VOICE_LATE
+        # In the background, so that it can be stopped before all of it is sent.
+        threading.Thread(target=self._send, args=(number, sound), daemon=True).start()
+
+    def stop(self):
+        with self._lock:
+            self._next()
+
+    def wait(self, cut):
+        while (self._robot.alive and not self._over.is_set() and not cut.is_set()
+               and time.perf_counter() < self._latest):
+            self._over.wait(0.02)
+
+    def ended(self, number):
+        """The robot has played this sound to its end."""
+        with self._lock:
+            if number == self._number:
+                self._over.set()
+
+    def _next(self):
+        """End the current sound and return the number for another."""
+        self._number = self._number % 255 + 1
+        self._over.set()
+        self._robot.send(b"X")
+        return self._number
+
+    def _send(self, number, sound):
+        pieces = [(b"V", sound[start:start + VOICE_PIECE])
+                  for start in range(0, len(sound), VOICE_PIECE)]
+        for kind, data in pieces + [(b"E", bytes([number]))]:
+            with self._lock:
+                if number != self._number:
+                    return
+                self._robot.send(kind, data)
 
 
 class Robot:
@@ -96,9 +163,12 @@ class Robot:
         self._opened_tool = False
         self._tools = False  # it is in quick tool mode
         self.sound = queue.Queue()
+        self.speaker = RobotSpeaker(self)
         self._lock = threading.Lock()
         connection.settimeout(LOST_AFTER)
         connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        # Little may wait here, or stopping the voice would come late.
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 16 * 1024)
         threading.Thread(target=self._receive, daemon=True).start()
         threading.Thread(target=self._keep_alive, daemon=True).start()
 
@@ -129,6 +199,12 @@ class Robot:
         self._opened_tool = request != b""
         self.send(b"O", request)
 
+    def keep_farewell(self, sound):
+        """Give the robot what to say once this PC is gone."""
+        for start in range(0, len(sound), VOICE_PIECE):
+            self.send(b"F", sound[start:start + VOICE_PIECE])
+        self.send(b"F")
+
     def close(self):
         self.alive = False
         try:
@@ -155,6 +231,8 @@ class Robot:
                     self.sound.put(np.frombuffer(data[:length // 2 * 2], "<i2"))
                 elif kind == b"T":
                     self.talk.set()
+                elif kind == b"E" and length == 1:
+                    self.speaker.ended(data[0])
                 elif kind == b"Q":
                     self._tools = data == b"\1"
                     if self._tools:
@@ -291,7 +369,8 @@ class Ear:
 
     def drop_speech(self):
         """Forget what was said, but not what came after it."""
-        self._keep(max(0, self.length - self.end - PADDING))
+        overlap = 0 if self.finished else CALL_OVERLAP
+        self._keep(max(0, self.length - self.end - PADDING) + overlap)
 
 
 def find_call(text):
@@ -306,19 +385,6 @@ def find_call(text):
         parts[i], count = CALL.subn(lambda m: (m["before"] or "") + "턴입", parts[i].strip())
         called |= count > 0
     return "".join(parts) if called else None
-
-
-def move_mouth(robot, samples, rate):
-    """Open and close the robot's mouth along with the sound being played."""
-    step = int(rate * MOUTH_STEP)
-    start = time.perf_counter()
-    for number, position in enumerate(range(0, len(samples), step)):
-        if robot.interrupted.is_set():
-            break
-        loudness = np.sqrt(np.mean(samples[position:position + step].astype(np.float32) ** 2))
-        robot.send(b"M", bytes([min(10, round(loudness / MOUTH_FULL_RMS * 10))]))
-        time.sleep(max(0, start + (number + 1) * MOUTH_STEP - time.perf_counter()))
-    robot.send(b"M", b"\0")
 
 
 def make_notice(speaker, text):
@@ -354,28 +420,58 @@ def tools_for(robot):
     ]
 
 
-def hear_call(whisper, sound):
-    """Return what is said in the sound if it calls Turnip, or None."""
-    text = stt.transcribe(whisper, sound)
+def hear_call(whisper, sound, unwanted=lambda: False):
+    """Return what is said in the sound if it calls Turnip, or None.
+
+    unwanted: tells whether the answer is no longer needed.
+    """
+    text = stt.transcribe(whisper, sound, once=True)
     call = find_call(text)
-    if call or not MAYBE_NAME.search(text):
+    if call or not MAYBE_NAME.search(text) or unwanted():
         return call
-    call = find_call(stt.transcribe(whisper, sound, prompt=CALLS))
+    call = find_call(stt.transcribe(whisper, sound, prompt=CALLS, once=True))
     # Noise becomes the name again and again.
     return call if call and call.count("턴입") == 1 else None
 
 
+class CallCheck(threading.Thread):
+    """Runs hear_call(), so that the button works meanwhile."""
+
+    def __init__(self, whisper, sound, unwanted):
+        super().__init__(daemon=True)
+        self.text = self.error = None
+        self._work = lambda: hear_call(whisper, sound, unwanted)
+        self.start()
+
+    def run(self):
+        try:
+            self.text = self._work()
+        except Exception as error:
+            self.error = error
+
+
 def wait_for_call(robot, ear, whisper):
-    """Return what someone says to Turnip by its name, or None without a call."""
+    """Return what someone says to Turnip by its name, or None without a call.
+
+    They may still be speaking then.
+    """
+    def stopped():
+        return not robot.alive or robot.interrupted.is_set() or robot.talk.is_set()
+
     ear.forget()
     robot.show(b"w")
-    while robot.alive and not robot.interrupted.is_set() and not robot.talk.is_set():
+    while not stopped():
         ear.hear()
-        if ear.finished:
-            text = hear_call(whisper, ear.speech())
-            if text:
-                return text
-            ear.drop_speech()
+        if not ear.finished and ear.spoken < CHECK_CALL:
+            continue
+        check = CallCheck(whisper, ear.speech(), stopped)
+        while check.is_alive() and not stopped():
+            check.join(0.02)
+        if check.error:
+            raise check.error
+        if check.text:
+            return check.text
+        ear.drop_speech()
     return None
 
 
@@ -434,7 +530,7 @@ class Answer(threading.Thread):
             return
         saved = self.turnip.save()
         self.speaker.may_start = self._begin
-        self.speaker.on_play = self._on_play
+        self.speaker.on_play = lambda: self.robot.show(b"s")
         self.speaker.start()
         answer = ""
         reply = self.turnip.reply(self.text)
@@ -454,10 +550,6 @@ class Answer(threading.Thread):
             times += f", 첫 소리 {self.speaker.first_sound - start:.1f}초"
         print(f"턴입: {answer.strip()}\n      ({times})", flush=True)
         chat.print_notes(self.turnip)
-
-    def _on_play(self, samples, rate):
-        self.robot.show(b"s")
-        threading.Thread(target=move_mouth, args=(self.robot, samples, rate), daemon=True).start()
 
 
 def goes_on(robot, ear, answer):
@@ -485,6 +577,9 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
     answer = None
     if text is None:
         ear.forget()
+        robot.show(b"l")
+    elif not ear.finished:
+        text = None  # there is more to come
         robot.show(b"l")
     while robot.alive and not robot.interrupted.is_set():
         if not ear.finished:
@@ -535,7 +630,7 @@ def main():
     # Made in advance, to be heard the moment the screen changes.
     notices = {True: make_notice(speaker, TOOLS_START), False: make_notice(speaker, TOOLS_END)}
     greeting = make_notice(speaker, SERVER_FOUND)
-    farewell = last_words.LastWords(tts.to_wav(*make_notice(speaker, SERVER_LOST)))
+    farewell = for_robot(*make_notice(speaker, SERVER_LOST))
     with chat.ollama_server():
         chat.ensure_model(chat.DEFAULT_MODEL)
         chat.ensure_model(chat.SEARCH_MODEL)
@@ -552,8 +647,9 @@ def main():
             print("로봇이 연결됐습니다. \"턴입\"이라고 부르거나 리모컨의 녹음 버튼을 누르세요.",
                   flush=True)
             robot.show(b"i")
+            speaker.output = robot.speaker
             speaker.interrupt(*greeting)
-            farewell.wanted(True)
+            threading.Thread(target=robot.keep_farewell, args=(farewell,), daemon=True).start()
             ear = Ear(robot)
             while robot.alive:
                 if not robot.friend_mode():
@@ -563,7 +659,6 @@ def main():
                 if text or robot.talk.is_set():
                     robot.talk.clear()
                     converse(robot, ear, whisper, turnip, speaker, text)
-            farewell.wanted(False)
             print("로봇과 연결이 끊겼습니다. 다시 기다립니다.", flush=True)
 
 

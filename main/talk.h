@@ -2,7 +2,8 @@
 // microphone hears, and shows on its face what is going on.
 //
 // The PC decides when it wants sound (link_state_t). While Turnip sleeps the
-// robot itself also listens, for a loud call (wake.h).
+// robot itself also listens, for a loud call (wake.h). It hears nothing while
+// it speaks (voice.h).
 #pragma once
 
 #include <stdbool.h>
@@ -22,4 +23,4 @@ bool talk_woken(void);
 bool talk_active(link_state_t state);
 
 // The face for a state in which talk_active() is true.
-face_pose_t talk_pose(link_state_t state, int mouth);
+face_pose_t talk_pose(link_state_t state);

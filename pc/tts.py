@@ -1,4 +1,6 @@
-"""Turnip's voice: speak Korean text through the PC speakers (Supertonic 3).
+"""Turnip's voice: turns Korean text into sound (Supertonic 3).
+
+Here and in chat.py it comes from the PC speakers, in server.py from the robot.
 
 Usage, from the project root:
     pc/.venv/Scripts/python pc/tts.py "안녕. 난 턴입이야."
@@ -129,6 +131,29 @@ def load_model():
     return TTS(model_dir=MODEL_DIR, auto_download=False)
 
 
+class PcSpeakers:
+    """Where Turnip's voice comes out: the speakers of this PC."""
+
+    def __init__(self):
+        self._playing = None  # Windows reads the sound from here while it plays
+        self._length = 0
+
+    def play(self, samples, rate):
+        """Start playing this in place of anything else."""
+        sound = to_wav(samples, rate)
+        if not play_sound(sound, None, IN_BACKGROUND):
+            print("\n      (소리를 내지 못했습니다)", flush=True)
+        self._playing = sound  # only now is the one before it free
+        self._length = len(samples) / rate
+
+    def stop(self):
+        play_sound(None, None, 0)
+
+    def wait(self, cut):
+        """Return when the sound just started is over or the event cut is set."""
+        cut.wait(self._length + PLAY_DELAY)
+
+
 class Speaker:
     """Speaks while the text is still being written, one sentence at a time.
 
@@ -137,15 +162,15 @@ class Speaker:
     """
 
     def __init__(self, voice=DEFAULT_VOICE):
+        self.output = PcSpeakers()  # may be replaced by anything with the same methods
         self.tts = load_model()
         self.style = self.tts.get_voice_style(voice)
         self.first_sound = None  # when the current answer became audible
-        self.on_play = None  # called with (samples, rate) as each sentence starts
+        self.on_play = lambda: None  # called just before each sentence
         self.may_start = lambda: True  # asked once before the first sound of an answer
         self._pending = ""
         self._cut = threading.Event()  # the rest of the current answer is not wanted
         self._play_lock = threading.Lock()
-        self._playing = None  # Windows reads the sound from here while it plays
         self._texts = queue.Queue()
         self._sounds = queue.Queue()
         self.synthesize("준비.")  # the first run is slower than the others
@@ -192,23 +217,17 @@ class Speaker:
         """Play this at once and drop the rest of the current answer."""
         with self._play_lock:
             self._cut.set()
-            self._start_sound(samples, rate)
+            self.output.play(samples, rate)
 
     def stop(self):
         """Stop what is being played and drop the rest of the current answer."""
         with self._play_lock:
             self._cut.set()
-            play_sound(None, None, 0)
+            self.output.stop()
 
     def drop(self):
         """Keep the rest of the current answer from being played."""
         self._cut.set()
-
-    def _start_sound(self, samples, rate):
-        sound = to_wav(samples, rate)
-        if not play_sound(sound, None, IN_BACKGROUND):
-            print("\n      (소리를 내지 못했습니다)", flush=True)
-        self._playing = sound  # only now is the one before it free
 
     def _worker(self, work, source):
         while True:
@@ -234,11 +253,10 @@ class Speaker:
         with self._play_lock:
             if self._cut.is_set():
                 return
-            self._start_sound(samples, rate)
-        self.first_sound = self.first_sound or time.perf_counter()
-        if self.on_play:
-            self.on_play(samples, rate)
-        self._cut.wait(len(samples) / rate + PLAY_DELAY)
+            self.on_play()
+            self.first_sound = self.first_sound or time.perf_counter()
+            self.output.play(samples, rate)
+        self.output.wait(self._cut)
 
 
 def main():

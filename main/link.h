@@ -15,16 +15,13 @@ typedef enum {
     LINK_SPEAK,
 } link_state_t;
 
-// Call once, after net_start() succeeded.
+// Call once, after voice_init() and after net_start() succeeded.
 void link_start(void);
 
 bool link_connected(void);
 
 // LINK_IDLE while not connected.
 link_state_t link_state(void);
-
-// How far the mouth should be open, 0..10.
-int link_mouth(void);
 
 // What the PC wants to open in quick tool mode; see tools_open().
 typedef struct {
@@ -41,6 +38,9 @@ void link_tools_mode(bool active);
 
 // Asks for a conversation. Returns false if not connected.
 bool link_talk(void);
+
+// Tells the PC that the sound with this number has been played.
+void link_sound_ended(uint8_t number);
 
 // Sends sound: mono, 16 kHz. At most 512 samples at a time.
 void link_send_sound(const int16_t *samples, size_t count);

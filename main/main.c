@@ -29,6 +29,7 @@
 #include "remote_actions.h"
 #include "talk.h"
 #include "tools.h"
+#include "voice.h"
 
 static const char *TAG = "turnip";
 
@@ -55,6 +56,7 @@ void app_main(void) {
     mic_init();
     remote_init();
     face_init();
+    voice_init(link_sound_ended);
     talk_init();
     offline_init(esp_timer_get_time() / 1000, esp_random());
     if (net_start()) link_start();
@@ -93,7 +95,7 @@ void app_main(void) {
         last_idle = idle;
 
         talk_set_state(talk, idle == OFFLINE_ASLEEP);
-        if (talk_active(talk)) pose = talk_pose(talk, link_mouth());
+        if (talk_active(talk)) pose = talk_pose(talk);
         if (tools) tools_update(now_ms);
         else face_update(&pose);
         show_led(talk, idle, now_ms);

@@ -14,6 +14,7 @@
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "net.h"
+#include "voice.h"
 
 #if __has_include("wifi_secrets.h")
 #include "wifi_secrets.h"
@@ -24,7 +25,7 @@
 #define PORT 47800
 #define HEADER 3        // type (1), length (2)
 #define MAX_SEND 1024
-#define MAX_RECEIVE 16
+#define MAX_RECEIVE 1024
 #define LOST_AFTER_MS 5000
 #define ALIVE_EVERY_MS 1000
 #define RETRY_MS 2000
@@ -36,7 +37,6 @@ static int s_socket = -1;
 static uint8_t s_out[HEADER + MAX_SEND];
 static atomic_bool s_connected;
 static atomic_int s_state;
-static atomic_int s_mouth;
 static QueueHandle_t s_tools;
 
 static int64_t now_ms(void) {
@@ -129,11 +129,18 @@ static void on_message(char type, const uint8_t *data, size_t length) {
                              : data[0] == 't' ? LINK_THINK
                              : data[0] == 's' ? LINK_SPEAK
                                               : LINK_IDLE;
-        atomic_store(&s_mouth, 0);
         atomic_store(&s_state, state);
         atomic_store(&s_connected, true);  // its first message shows it is our PC
-    } else if (type == 'M' && length == 1) {
-        atomic_store(&s_mouth, data[0] > 10 ? 10 : data[0]);
+    } else if (type == 'V') {
+        voice_write(data, length / sizeof(int16_t));
+    } else if (type == 'E' && length == 1) {
+        voice_end(data[0]);
+    } else if (type == 'X') {
+        voice_stop();
+    } else if (type == 'F' && length > 0) {
+        voice_farewell_add(data, length / sizeof(int16_t));
+    } else if (type == 'F') {
+        voice_farewell_ready();
     } else if (type == 'O' && length <= sizeof(((link_tools_t *)0)->data)) {
         link_tools_t tools = {.length = length};
         memcpy(tools.data, data, length);
@@ -144,7 +151,7 @@ static void on_message(char type, const uint8_t *data, size_t length) {
 
 // Receives until the connection ends.
 static void receive(int sock) {
-    uint8_t in[HEADER + MAX_RECEIVE];
+    static uint8_t in[HEADER + MAX_RECEIVE];
     size_t have = 0;
     int64_t heard_ms = now_ms(), alive_ms = 0;
     while (now_ms() - heard_ms < LOST_AFTER_MS) {
@@ -179,16 +186,18 @@ static void link_task(void *arg) {
             xSemaphoreGive(s_send_lock);
             ESP_LOGI(TAG, "connected to the PC at %s", inet_ntoa(server.sin_addr));
 
+            voice_farewell_clear();  // the PC sends it anew
             receive(sock);
 
             atomic_store(&s_connected, false);
             atomic_store(&s_state, LINK_IDLE);
-            atomic_store(&s_mouth, 0);
             xSemaphoreTake(s_send_lock, portMAX_DELAY);
             s_socket = -1;
             close(sock);
             xSemaphoreGive(s_send_lock);
             ESP_LOGW(TAG, "lost the PC");
+            voice_stop();
+            voice_farewell_play();
         }
         vTaskDelay(pdMS_TO_TICKS(RETRY_MS));
     }
@@ -209,10 +218,6 @@ link_state_t link_state(void) {
     return atomic_load(&s_state);
 }
 
-int link_mouth(void) {
-    return atomic_load(&s_mouth);
-}
-
 bool link_take_tools(link_tools_t *out) {
     return s_tools != NULL && xQueueReceive(s_tools, out, 0) == pdTRUE;
 }
@@ -224,6 +229,10 @@ void link_tools_mode(bool active) {
 
 bool link_talk(void) {
     return link_connected() && send_message('T', NULL, 0);
+}
+
+void link_sound_ended(uint8_t number) {
+    if (link_connected()) send_message('E', &number, 1);
 }
 
 void link_send_sound(const int16_t *samples, size_t count) {

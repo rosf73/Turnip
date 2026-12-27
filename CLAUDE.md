@@ -20,6 +20,7 @@
 - `main/wifi_secrets.h`: Wi-Fi 이름과 비밀번호. 커밋하지 않고, 내용을 읽거나 출력하지 않는다
 - `main/link.c`: PC 찾기, 연결 유지, 메시지 주고받기 (메시지 형식은 `pc/server.py`에 있다)
 - `main/talk.c`: 마이크를 켜고 끄며, PC가 원할 때(이름을 기다릴 때, 들을 때, 생각할 때) 소리를 보내고, 대화 중 표정을 정한다
+- `main/voice.c`: PC가 보낸 목소리를 스피커로 재생하고, 소리 크기로 입 모양을 정한다. 연결이 끊겼을 때 할 말도 미리 받아 둔다. 음량은 `VOLUME`이다
 - `main/high_pass.h`: 마이크 값의 느린 출렁임을 없애는 필터
 - `main/lottery.c`: 로또 추첨 화면. `tools.c`의 첫 번째 도구다
 - `main/tools.c`: 빠른 도구 사용 모드. 2x2 메뉴와 리모컨 조작. 말로 시킨 도구도 여기서 연다. 새 도구는 `s_places`에, 말로도 시키려면 `pc/server.py`의 `tools_for()`에도 추가한다
@@ -29,8 +30,7 @@
 - `tests/`: 모듈별로 따로 플래시하는 테스트 앱 (예: `idf.py -C tests/mic_record -p COM3 flash`)
 - `pc/server.py`: 로봇과 연결해 대화하는 PC용 서버 (이름 알아듣기, 듣기, 생각하기, 말하기)
 - `pc/stt.py`: 녹음 파일을 글자로 바꾸는 PC용 스크립트
-- `pc/last_words.py`: 서버가 꺼지면 안내를 대신 말한다. 강제로 꺼져도 말하도록 별도 프로그램으로 실행된다
-- `pc/tts.py`: 턴입의 목소리. 글자를 소리로 바꿔 PC 스피커로 말한다
+- `pc/tts.py`: 턴입의 목소리. 글자를 소리로 바꾼다. 서버에서는 로봇 스피커로, `chat.py`에서는 PC 스피커로 나온다
 - `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트
 - `pc/persona.md`: 턴입의 성격과 말투
 - `pc/knowledge.py`: 질문과 의미가 가까운 지식 문단과, 상황에 어울리는 옛말을 찾는다

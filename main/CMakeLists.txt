@@ -13,6 +13,7 @@ idf_component_register(
         "remote_actions.c"
         "talk.c"
         "tools.c"
+        "voice.c"
         "wake.c"
     INCLUDE_DIRS "."
 )

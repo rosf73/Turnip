@@ -10,6 +10,7 @@
 #include "freertos/task.h"
 #include "high_pass.h"
 #include "mic.h"
+#include "voice.h"
 #include "wake.h"
 
 #define BLOCK 512        // 32 ms, the most link_send_sound() takes
@@ -48,13 +49,14 @@ static void listen(void) {
         }
         for (size_t i = 0; i < count; i++) samples[i] = high_pass(&filter, (float)raw[i]);
 
-        bool asleep = atomic_load(&s_asleep);
+        // Turnip would hear itself.
+        bool asleep = atomic_load(&s_asleep) && !voice_playing();
         if (asleep && !was_asleep) wake_reset();
         was_asleep = asleep;
         if (asleep && wake_heard(samples, count)) atomic_store(&s_woken, true);
 
         if (skip > 0) skip--;
-        else if (atomic_load(&s_sending)) send_block(samples, count);
+        else if (atomic_load(&s_sending) && !voice_playing()) send_block(samples, count);
     }
     mic_stop();
     ESP_LOGI(TAG, "microphone off");
@@ -89,7 +91,7 @@ bool talk_active(link_state_t state) {
     return state == LINK_LISTEN || state == LINK_THINK || state == LINK_SPEAK;
 }
 
-face_pose_t talk_pose(link_state_t state, int mouth) {
+face_pose_t talk_pose(link_state_t state) {
     face_pose_t pose = {0};
     switch (state) {
         case LINK_IDLE:
@@ -104,7 +106,7 @@ face_pose_t talk_pose(link_state_t state, int mouth) {
             pose.mouth = FACE_MOUTH_FLAT;
             break;
         case LINK_SPEAK:
-            pose.mouth_step = mouth;
+            pose.mouth_step = voice_mouth();
             break;
     }
     return pose;
