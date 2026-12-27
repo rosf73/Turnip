@@ -11,6 +11,7 @@ pc/knowledge/.index.json, so only new or edited notes are processed again.
 import hashlib
 import json
 import random
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,6 +75,39 @@ def read_notes():
     return notes
 
 
+def normalize(vectors):
+    vectors = np.array(vectors, dtype=np.float32)
+    return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+
+
+class Vectors:
+    """Turns texts into vectors and keeps those in a file, to work them out only once."""
+
+    def __init__(self, embed, model, file):
+        self._embed = embed
+        self._model = model
+        self._file = file
+        self._lock = threading.Lock()
+        try:
+            cache = json.loads(file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cache = {}
+        self._cache = dict(zip(cache, normalize(list(cache.values())))) if cache else {}
+
+    def of(self, texts):
+        """Return the normalized vectors, one row for each text, and forget all others."""
+        keys = [hashlib.sha256(f"{self._model}\n{text}".encode()).hexdigest() for text in texts]
+        with self._lock:
+            missing = {key: text for key, text in zip(keys, texts) if key not in self._cache}
+            if missing:
+                self._cache.update(zip(missing, normalize(self._embed(list(missing.values())))))
+            if missing or len(self._cache) != len(set(keys)):
+                self._cache = {key: self._cache[key] for key in keys}
+                self._file.write_text(json.dumps({key: vector.tolist() for key, vector
+                                                  in self._cache.items()}), encoding="utf-8")
+            return np.stack([self._cache[key] for key in keys])
+
+
 class Knowledge:
     def __init__(self, embed, model):
         """embed: turns a list of texts into a list of vectors."""
@@ -82,25 +116,9 @@ class Knowledge:
         self._asked = self._scores = None
         if not self.notes:
             return
-        try:
-            cache = json.loads(INDEX_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            cache = {}
         texts = [(i, text) for i, note in enumerate(self.notes) for text in note.keys()]
         self._owners = np.array([i for i, _ in texts])  # which note each vector is for
-        keys = [hashlib.sha256(f"{model}\n{text}".encode()).hexdigest() for _, text in texts]
-        missing = [i for i, key in enumerate(keys) if key not in cache]
-        if missing:
-            vectors = embed([texts[i][1] for i in missing])
-            cache.update(zip((keys[i] for i in missing), vectors))
-        if missing or len(cache) != len(set(keys)):
-            INDEX_FILE.write_text(json.dumps({key: cache[key] for key in keys}), encoding="utf-8")
-        self.vectors = self._normalize([cache[key] for key in keys])
-
-    @staticmethod
-    def _normalize(vectors):
-        vectors = np.array(vectors, dtype=np.float32)
-        return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+        self.vectors = Vectors(embed, model, INDEX_FILE).of([text for _, text in texts])
 
     def search(self, question):
         """Return [(score, note)], best first, without unrelated notes or sayings."""
@@ -122,7 +140,7 @@ class Knowledge:
             return []
         if question != self._asked:  # both searches are for the same question
             self._asked = question
-            scores = self.vectors @ self._normalize(self.embed([question]))[0]
+            scores = self.vectors @ normalize(self.embed([question]))[0]
             self._scores = np.full(len(self.notes), -1.0)
             np.maximum.at(self._scores, self._owners, scores)  # the best one of each note
         return [(float(self._scores[i]), self.notes[i]) for i in np.argsort(-self._scores)

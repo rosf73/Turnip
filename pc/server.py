@@ -9,8 +9,8 @@ remote; the answer comes from the robot's speaker. After an answer Turnip keeps
 listening for a moment, so a conversation needs only one call.
 
 To notice its name this PC turns everything the robot hears into text. What was
-not said to Turnip is thrown away at once, without printing it. Nothing that is
-said is stored or sent anywhere else.
+not said to Turnip is thrown away at once, without printing it. What was said to
+Turnip is kept in pc/memory (see memory.py) and sent nowhere else.
 
 How the two talk (port 47800):
     The robot broadcasts "turnip?" over UDP and this PC replies "turnip!".
@@ -50,6 +50,7 @@ import numpy as np
 import chat
 import stt
 import tts
+from memory import Memory
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 
 PORT = 47800
@@ -550,6 +551,7 @@ class Answer(threading.Thread):
             times += f", 첫 소리 {self.speaker.first_sound - start:.1f}초"
         print(f"턴입: {answer.strip()}\n      ({times})", flush=True)
         chat.print_notes(self.turnip)
+        self.turnip.remember_exchange()
 
 
 def goes_on(robot, ear, answer):
@@ -570,6 +572,7 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
 
     text: what the ear has already heard, if Turnip was called by its name.
     """
+    turnip.begin_conversation()
     speaker.stop()  # or the microphone would hear a notice
     turnip.tools = {tool.name: tool for tool in tools_for(robot)}
     robot.to_open = None
@@ -613,6 +616,7 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
         answer.cancel()
         while answer.is_alive():
             answer.join(0.1)
+    turnip.end_conversation()
     robot.show(b"i")
     if not robot.interrupted.is_set():
         robot.talk.clear()
@@ -634,8 +638,10 @@ def main():
     with chat.ollama_server():
         chat.ensure_model(chat.DEFAULT_MODEL)
         chat.ensure_model(chat.SEARCH_MODEL)
-        turnip = chat.Turnip(chat.DEFAULT_MODEL)
+        memory = Memory(chat.embed, chat.SEARCH_MODEL, chat.ask)
+        turnip = chat.Turnip(chat.DEFAULT_MODEL, memory=memory)
         turnip.warm_up()
+        memory.end()  # catches up on what was left when the server was last closed
         try:
             door = Door()
         except OSError as error:

@@ -34,6 +34,7 @@
 - `pc/chat.py`: 로컬 LLM(Ollama)으로 턴입과 대화하는 PC용 스크립트
 - `pc/persona.md`: 턴입의 성격과 말투
 - `pc/knowledge.py`: 질문과 의미가 가까운 지식 문단과, 상황에 어울리는 옛말을 찾는다
+- `pc/memory.py`: 로봇과 나눈 대화를 저장하고, 일기와 친구에 대한 사실로 정리해 다음 대화에 꺼내 준다
 - `pc/knowledge/turnip/`: 턴입에 대한 사실(캐릭터 설정, 몸과 부품, 사용법). 나머지 `pc/knowledge/`는 커밋하지 않는다
 - `pc/.venv`, `pc/models`, `pc/ollama`: 내려받은 패키지, 모델, 실행 파일. 커밋하지 않는다
 - `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB)
@@ -74,6 +75,7 @@ Ollama는 [GitHub 릴리스](https://github.com/ollama/ollama/releases)의 `olla
 ## 대화 데이터
 
 - 녹음, 받아 적은 글, 대화 원본, 요약, 기억은 모두 로컬에만 저장한다. 커밋하거나 외부 서비스로 보내지 않는다.
+- `pc/memory/`에는 실제 대화가 들어 있다. 읽거나 출력하지 않는다(스크립트로도). 시험할 때는 `Memory`에 다른 폴더를 주고 지어낸 대화를 쓴다.
 - 턴입을 부르지 않은 말은 출력하거나 저장하지 않고 바로 버린다.
 - 문서, 코드, 커밋 메시지에 실제 대화 내용을 예시로 쓰지 않는다.
 

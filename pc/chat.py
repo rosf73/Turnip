@@ -8,7 +8,8 @@ Usage, from the project root:
     pc/.venv/Scripts/python pc/chat.py -q         answer in text only
 
 Turnip's personality is in pc/persona.md, and the facts it can look up are in
-pc/knowledge. The first run downloads the models (about 9 GB) into pc/models.
+pc/knowledge. What is said here is forgotten at the end; only the conversations with
+the robot (server.py) go into its memory. The first run downloads the models (about 9 GB) into pc/models.
 """
 
 import argparse
@@ -25,7 +26,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from knowledge import Knowledge
+from knowledge import Knowledge, Note
+from memory import TOLD
 
 PC_DIR = Path(__file__).resolve().parent
 OLLAMA_DIR = PC_DIR / "ollama"
@@ -40,6 +42,7 @@ SHORT_QUESTION = 12  # letters; shorter ones ("why?") are searched with the one 
 SAYING_REST = 2  # answers without a saying after one that could use it
 ASKS_SAYING = re.compile(r"논어|공자|옛말|명언")
 ASKS_ABOUT_SAYING = re.compile(r"원문|한자로|무슨 (뜻|말|소리)|뭔 (뜻|말|소리)")
+NEW_TALK = 30 * 60  # seconds of silence after which only the memory tells what was said before
 SELF = "턴입"  # origin of notes about Turnip itself: it simply knows these
 ASKS_ORIGIN = re.compile(r"출처|근거|누가 (그래|그랬|알려|말했)|어디서 (들었|들은|봤|본|알았|나온)"
                          r"|어디(에)? ?(나온|나오는|적힌)|누가 한 말|누구 말")
@@ -116,6 +119,31 @@ def embed(texts):
         return json.load(response)["embeddings"]
 
 
+def ask(instructions, text, form, stopped=lambda: False):
+    """Return the answer in the given form (a JSON schema), or None once stopped() is true."""
+    body = {
+        "model": DEFAULT_MODEL,
+        "messages": [{"role": "system", "content": instructions},
+                     {"role": "user", "content": text}],
+        "think": False,
+        "keep_alive": KEEP_LOADED,
+        "format": form,
+        "options": {"temperature": 0, "num_ctx": CONTEXT, "num_predict": 1000},
+    }
+    answer = ""
+    if stopped():
+        return None
+    with request("/api/chat", body) as response:
+        for line in response:
+            if stopped():
+                return None
+            piece = json.loads(line)
+            if "error" in piece:
+                raise RuntimeError(piece["error"])
+            answer += piece["message"]["content"]
+    return json.loads(answer)
+
+
 # Deciding this separately is far more reliable than offering the tools while
 # Turnip answers: then it often only says that it does something.
 CHOOSE_TOOL = """친구가 로봇에게 한 말을 보고, 로봇이 지금 실행할 기능을 고른다.
@@ -147,11 +175,15 @@ class Tool:
 
 
 class Turnip:
-    def __init__(self, model, tools=()):
+    def __init__(self, model, tools=(), memory=None):
+        """memory: a memory.Memory, or None to forget everything in the end."""
         self.model = model
+        self.memory = memory
+        self._talked = 0  # when the last conversation ended
         self.tools = {tool.name: tool for tool in tools}
         self.knowledge = Knowledge(embed, SEARCH_MODEL)
         self.found = []  # notes used for the last answer: [(score, note)]
+        self.recalled = []  # the same, from the memory
         self.last_tool = None  # name of the tool that the last answer used
         self.last_saying = None  # (score, note)
         self._saying_rest = 0  # answers to go until the next saying
@@ -165,6 +197,25 @@ class Turnip:
         with request("/api/chat", {"model": self.model, "messages": [], "stream": False,
                                    "options": {"num_ctx": CONTEXT}, "keep_alive": KEEP_LOADED}):
             pass
+
+    def begin_conversation(self):
+        if not self.memory:
+            return
+        self.memory.begin()
+        if time.monotonic() - self._talked > NEW_TALK and not self.memory.unsorted():
+            self.history = []
+            self.last_tool = self.last_fact = self.last_saying = None
+
+    def end_conversation(self):
+        self._talked = time.monotonic()
+        if self.memory:
+            self.memory.end()
+
+    def remember_exchange(self):
+        """Write down the last thing the friend said and the answer."""
+        if self.memory:
+            start = max(i for i, m in enumerate(self.history) if m["role"] == "user")
+            self.memory.record(self.history[start:])
 
     def origin_of_last_fact(self):
         """Name where the last answer came from, or None if no note says it.
@@ -211,7 +262,7 @@ class Turnip:
 
     def save(self):
         """Return what restore() needs to forget the answers given from now on."""
-        kept = ("found", "last_tool", "last_saying", "_saying_rest", "last_fact")
+        kept = ("found", "recalled", "last_tool", "last_saying", "_saying_rest", "last_fact")
         return {name: getattr(self, name) for name in kept} | {"history": list(self.history)}
 
     def restore(self, saved):
@@ -250,6 +301,17 @@ class Turnip:
             before = next(m["content"] for m in reversed(self.history) if m["role"] == "user")
             question = f"{before} {text}"
         self.found = []
+        self.recalled = []
+        persona = self.persona
+        known = []
+        if self.memory:
+            persona += f"\n\n[오늘]\n{self.memory.today()}"
+            facts = self.memory.facts_for(question)
+            if facts:
+                known = [(1, Note("memory/facts.md", TOLD, "\n".join(f"- {fact}" for fact in facts)))]
+                persona += f"\n\n[친구에 대해 아는 것]\n{known[0][1].text}"
+            if not asks_origin:
+                self.recalled = self.memory.diary_for(question, opening=not self.history)
         if not asks_origin:
             self.found = self.knowledge.search(question)
             saying = self._pick_saying(text, question)
@@ -266,10 +328,15 @@ class Turnip:
             if origin == SELF:
                 origin = "너 자신"
             prompt = f"[방금 한 말의 출처]\n{origin}\n\n[친구의 말]\n{text}"
-        elif self.found:
-            notes = "\n\n".join(note.text for _, note in self.found)
-            prompt = f"[참고 자료]\n{notes}\n\n[친구의 말]\n{text}"
-        messages = [{"role": "system", "content": self.persona}, *self.history[:-1],
+        elif self.found or self.recalled:
+            prompt = f"[친구의 말]\n{text}"
+            if self.found:
+                notes = "\n\n".join(note.text for _, note in self.found)
+                prompt = f"[참고 자료]\n{notes}\n\n{prompt}"
+            if self.recalled:
+                notes = "\n".join(note.text for _, note in self.recalled)
+                prompt = f"[지난 대화]\n{notes}\n\n{prompt}"
+        messages = [{"role": "system", "content": persona}, *self.history[:-1],
                     {"role": "user", "content": prompt}]
         body = {
             "model": self.model,
@@ -294,7 +361,7 @@ class Turnip:
             yield content
         self.history.append({"role": "assistant", "content": answer.strip()})
         if not asks_origin:
-            self.last_fact = (question, answer.strip(), self.found)
+            self.last_fact = (question, answer.strip(), self.found + self.recalled + known)
 
 
 def say(turnip, text, speaker=None):
@@ -324,6 +391,9 @@ def print_notes(turnip):
     if turnip.found:
         print("      찾은 자료: " + ", ".join(f"{note.place} {score:.2f} [{note.origin}]"
                                           for score, note in turnip.found))
+    if turnip.recalled:
+        print("      떠올린 기억: " + ", ".join(f"{note.place} {score:.2f}"
+                                           for score, note in turnip.recalled))
 
 
 def main():

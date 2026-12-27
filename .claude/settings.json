@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(pc/memory/**)",
+      "Edit(pc/memory/**)"
+    ]
+  }
+}
