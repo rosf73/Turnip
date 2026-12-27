@@ -4,6 +4,8 @@
 //   SDA -> GPIO11 (SPI MOSI, despite the I2C-style label)
 //   DC  -> GPIO9, CS -> GPIO10, RST -> GPIO14
 //   Mic: SCK GPIO4, WS GPIO5, SD GPIO6, L/R -> GND
+//   Amplifier: LRC GPIO16, BCLK GPIO17, DIN GPIO18, GAIN and SD unconnected,
+//     Vin -> 5V pin (not 3V3) while it runs from USB
 //   Onboard RGB LED: GPIO48
 //   IR receiver: red (+) -> 3V3 (not 5V), black (-) -> GND, white (IN) -> GPIO15
 #pragma once
@@ -19,6 +21,10 @@
 #define PIN_MIC_SCK GPIO_NUM_4
 #define PIN_MIC_WS GPIO_NUM_5
 #define PIN_MIC_SD GPIO_NUM_6
+
+#define PIN_AMP_LRC GPIO_NUM_16
+#define PIN_AMP_BCLK GPIO_NUM_17
+#define PIN_AMP_DIN GPIO_NUM_18
 
 #define PIN_LED GPIO_NUM_48
 
