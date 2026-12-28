@@ -157,7 +157,7 @@ XIAO ESP32S3는 GPIO가 11개뿐이라 부족하다. 그래서 GPIO가 많은 De
 | 6 | 기억: 대화를 요약해 저장하고 떠올리기 (`pc/memory.py`, [knowledge-base.md](knowledge-base.md)). 턴입의 의견과 말로 지우기는 남음 | 진행 중 |
 | 7 | 집 Wi-Fi로 로봇과 PC 연결: 말이 끝난 순간 감지, 음성 주고받기, 이름으로 부르기 (`pc/server.py`, `main/link.c`) | 진행 중 |
 | 8 | 보너스 도구: 말로 시키면 화면으로 보여 주는 기능 (로또 추첨 등) | 진행 중 |
-| 9 | 외부 연결: Tailscale로 밖에서 집 PC에 접속 | 예정 |
+| 9 | 외부 연결: 휴대폰 핫스팟과 Tailscale로 밖에서 집 PC에 접속 (`main/net.c`). 집에서 휴대폰을 거쳐 대화하는 것까지 확인, 집 밖 시험이 남음 | 진행 중 |
 | 10 | 스피커: 앰프 납땜, 스피커 연결, 로봇에서 소리 내기 (시험음 확인, `tests/speaker`). 턴입의 목소리를 로봇 스피커로 내보내기 (`main/voice.c`) | 완료 |
 | 11 | 전원부: 배터리, 충전 모듈, 스위치, 벅부스트, 커패시터, 전압 측정 | 예정 |
 | 12 | 발 모터와 리모컨 버튼별 동작 | 예정 |
@@ -203,22 +203,34 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    BOT[턴입 ESP32] --> HOT[휴대폰 핫스팟] --> TS((Tailscale)) --> PC[집 PC<br/>음성 인식, LLM, 목소리]
+    BOT[턴입 ESP32] -->|핫스팟| PHONE[휴대폰<br/>전달 앱 + Tailscale] --> TS((Tailscale)) --> PC[집 PC<br/>음성 인식, LLM, 목소리]
 ```
 
-- 휴대폰에 Tailscale을 켜도 핫스팟에 연결된 기기는 보통 함께 쓰지 못하므로, ESP32가 직접 Tailscale에 접속한다.
-- 라이브러리 후보는 [fugo101/microlink](https://components.espressif.com/components/fugo101/microlink)다. Tailscale 공식 제품이 아니고 ESP-IDF 6.0용이라, 6.1.1에서 빌드되는지 먼저 확인한다.
-- 안 되면 Tailscale Funnel(일반 HTTPS, 집 PC가 인터넷에 공개되므로 인증 필요)이나 Tailscale을 지원하는 휴대용 공유기를 쓴다.
-- 같은 칩으로 중계 서버를 거쳐 잰 [사례](https://lilting.ch/en/articles/m5stack-cores3-tailscale-direct-voice-server)는 초당 47KB였다. 압축하지 않은 음성(16kHz 16비트)이 초당 32KB라서 빠듯하므로, 음성을 압축하고 말하는 동안 바로 보낸다.
-- 7번을 만들 때 서버 주소만 바꾸면 밖에서도 쓸 수 있게 한다.
-- 턴입은 대화 서버에만 접속할 수 있게 제한하고, 잃어버리면 접속 키를 끊는다. 키는 커밋하지 않는다.
-- 집 PC가 꺼져 있거나 절전 모드면 쓸 수 없다. 이때는 오프라인 턴입으로 동작한다.
+- 핫스팟에 연결된 기기는 휴대폰의 Tailscale을 함께 쓰지 못한다. 그래서 휴대폰의 전달 앱이 턴입의 연결을 받아 집 PC로 넘긴다. 턴입에는 Tailscale 접속 키를 넣지 않는다.
+- 턴입은 집 Wi-Fi를 먼저 찾고, 없으면 핫스팟에 연결한다. (`main/net.c`) 핫스팟에서는 휴대폰의 47800 포트로 접속하고, 목소리를 0.5초 모은 뒤 재생한다. (`main/link.c`)
+- 서버가 켜져 있는 동안에는 집 PC가 절전에 들어가지 않는다. PC가 꺼져 있으면 오프라인 턴입으로 동작한다.
+- 휴대폰 없이 쓰려면 ESP32가 직접 Tailscale에 접속해야 한다. 라이브러리 후보는 [fugo101/microlink](https://components.espressif.com/components/fugo101/microlink)다. 공식 제품이 아니고 베타라서 쓰지 않았다.
 
-확인 순서는 다음과 같다.
+준비 (한 번만):
 
-1. 집 PC와 휴대폰에 Tailscale을 설치하고, 휴대폰을 LTE로 바꿔 집 PC에 접속되는지 본다.
-2. ESP32에서 라이브러리를 빌드해 집 Wi-Fi에서 접속한다.
-3. 휴대폰 핫스팟에서 접속하고 속도를 잰다.
+1. 집 PC와 휴대폰에 Tailscale을 설치하고 같은 계정으로 로그인한다.
+2. `main/wifi_secrets.h`에 `AWAY_SSID`와 `AWAY_PASSWORD`(핫스팟 이름과 비밀번호)를 적고 `.\flash`로 올린다.
+3. 휴대폰 핫스팟을 2.4GHz로 바꾼다. ESP32-S3는 5GHz에 연결하지 못한다.
+4. 휴대폰에 [Termux](https://f-droid.org/packages/com.termux/)를 설치하고 `pkg install socat`을 실행한다.
+
+나갈 때:
+
+1. 집 PC에서 서버를 켜 둔다.
+2. 휴대폰에서 Tailscale과 핫스팟을 켜고, Termux에서 다음을 실행해 둔다. (주소는 Tailscale 앱에 보이는 집 PC의 주소)
+
+```bash
+termux-wake-lock
+socat TCP-LISTEN:47800,fork,reuseaddr,nodelay TCP:집PC의Tailscale주소:47800,nodelay
+```
+
+3. 턴입을 켠다.
+
+시험 결과 (2026-12-28): 집 Wi-Fi를 못 찾으면 약 10초 만에 다른 Wi-Fi로 넘어가 연결했다. PC에서 이동통신망을 흉내 낸 중계(한쪽 80ms 지연, 초당 250KB, 가끔 0.35초 멈춤)를 거쳐 6초짜리 소리 3번을 끊김 없이 재생했고, 마이크 소리도 빠짐없이 전달했다. 이어서 집에서 휴대폰의 핫스팟, Termux, Tailscale을 거쳐 대화가 되는 것을 확인했다. 집 밖에서는 아직 시험하지 않았다.
 
 ## 7. 미확인 사항
 

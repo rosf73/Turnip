@@ -3,7 +3,9 @@
 Usage, from the project root:
     pc/.venv/Scripts/python pc/server.py
 
-The robot finds this PC on the home Wi-Fi by itself. Call Turnip by its name,
+The robot finds this PC on the home Wi-Fi by itself; away from home it comes
+through a phone (docs/parts-and-roadmap.md). While this runs, the PC does not go
+to sleep. Call Turnip by its name,
 together with what you want to say or alone, or press the record button of the
 remote; the answer comes from the robot's speaker. After an answer Turnip keeps
 listening for a moment, so a conversation needs only one call.
@@ -36,6 +38,7 @@ How the two talk (port 47800):
 """
 
 import argparse
+import ctypes
 import queue
 import random
 import re
@@ -624,12 +627,19 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
         robot.talk.clear()
 
 
+def stay_awake():
+    """Keep Windows from going to sleep until this program ends. The screen may turn off."""
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("-v", "--voice", default=tts.DEFAULT_VOICE, choices=tts.VOICES)
     args = parser.parse_args()
 
+    stay_awake()
     print("턴입의 두뇌를 준비합니다.", flush=True)
     whisper = stt.load_model("large-v3-turbo")
     speaker = tts.Speaker(args.voice)

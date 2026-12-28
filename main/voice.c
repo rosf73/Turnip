@@ -18,7 +18,6 @@
 
 #define ROOM (30 * VOICE_RATE)           // samples waiting to be played
 #define FAREWELL_ROOM (10 * VOICE_RATE)
-#define START (VOICE_RATE / 10)          // collect 0.1 s first: Wi-Fi is not steady
 #define BLOCK (VOICE_RATE / 50)          // 20 ms
 #define DMA_BLOCKS 3
 #define DRAIN_MS (DMA_BLOCKS * 20 + 20)  // until the last block has been heard
@@ -34,6 +33,7 @@ static TaskHandle_t s_task;
 static void (*s_on_end)(uint8_t number);
 static atomic_bool s_playing;
 static atomic_int s_mouth;
+static atomic_int s_ahead = VOICE_RATE / 10;  // samples, see voice_set_ahead()
 
 static SemaphoreHandle_t s_lock;  // guards what follows
 static int16_t *s_ring;
@@ -54,7 +54,7 @@ static bool s_farewell_ready;
 // the number of the sound that has just ended, or -1, in out_end.
 static size_t take(int16_t *out, bool flowing, int *out_end) {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    bool enough = flowing || s_end >= 0 || s_count >= START;
+    bool enough = flowing || s_end >= 0 || (int)s_count >= atomic_load(&s_ahead);
     size_t count = !enough ? 0 : s_count < BLOCK ? s_count : BLOCK;
     for (size_t i = 0; i < count; i++) {
         out[i] = s_ring[s_first];
@@ -166,6 +166,10 @@ void voice_init(void (*on_end)(uint8_t number)) {
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx_chan, &std_cfg));
     BaseType_t ok = xTaskCreate(voice_task, "voice", 4096, NULL, 7, &s_task);
     ESP_ERROR_CHECK(ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+}
+
+void voice_set_ahead(int ms) {
+    atomic_store(&s_ahead, ms * (VOICE_RATE / 1000));
 }
 
 void voice_write(const void *samples, size_t count) {

@@ -17,6 +17,9 @@
 // it has been heard. It runs in the task that plays.
 void voice_init(void (*on_end)(uint8_t number));
 
+// How much of a sound must have arrived before it starts: Wi-Fi is not steady.
+void voice_set_ahead(int ms);
+
 // Adds sound; the samples need not be aligned. Waits while there is no room.
 void voice_write(const void *samples, size_t count);
 

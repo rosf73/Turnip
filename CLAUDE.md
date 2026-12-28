@@ -16,7 +16,7 @@
 - `main/offline.c`: 대화하지 않을 때의 행동 (두리번거리기, 졸기, 깨기, 연결 없음 표시)
 - `main/mic.c`: 마이크 입력. 사람의 말을 PC의 STT로 전달한다. 로봇이 소리에 직접 반응하는 것은 `wake.c`뿐이다. `talk.c`만 쓴다
 - `main/wake.c`: 잠든 동안 가까이에서 크게 부르는 소리를 알아낸다 (PC 없이도 동작)
-- `main/net.c`: 집 Wi-Fi 연결
+- `main/net.c`: Wi-Fi 연결. 집 Wi-Fi가 없으면 휴대폰 핫스팟에 연결한다
 - `main/wifi_secrets.h`: Wi-Fi 이름과 비밀번호. 커밋하지 않고, 내용을 읽거나 출력하지 않는다
 - `main/link.c`: PC 찾기, 연결 유지, 메시지 주고받기 (메시지 형식은 `pc/server.py`에 있다)
 - `main/talk.c`: 마이크를 켜고 끄며, PC가 원할 때(이름을 기다릴 때, 들을 때, 생각할 때) 소리를 보내고, 대화 중 표정을 정한다
@@ -56,7 +56,7 @@ idf.py build
 
 이 PC에서는 `.\flash` 하나로 ESP-IDF 환경 준비, 빌드, 플래시(COM3)를 한 번에 한다. `.\flash monitor`는 로그까지 보여 주고, `.\flash -C tests/speaker`는 테스트 앱을 올린다.
 
-Wi-Fi를 쓰려면 `main/wifi_secrets.example.h`를 `main/wifi_secrets.h`로 복사해 이름과 비밀번호를 적는다. (2.4GHz만 지원) 없으면 오프라인 턴입으로 동작한다.
+Wi-Fi를 쓰려면 `main/wifi_secrets.example.h`를 `main/wifi_secrets.h`로 복사해 이름과 비밀번호를 적는다. (2.4GHz만 지원) 없으면 오프라인 턴입으로 동작한다. 밖에서 쓰는 방법은 `docs/parts-and-roadmap.md`의 "외부 연결"에 있다.
 
 PC용 스크립트는 처음 한 번만 환경을 만든다.
 

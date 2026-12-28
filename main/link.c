@@ -30,6 +30,9 @@
 #define ALIVE_EVERY_MS 1000
 #define RETRY_MS 2000
 #define CONNECT_TIMEOUT_S 3
+// How much of a sound must have arrived before it starts.
+#define HOME_AHEAD_MS 100
+#define AWAY_AHEAD_MS 500  // mobile networks pause now and then
 
 static const char *TAG = "link";
 static SemaphoreHandle_t s_send_lock;  // guards s_socket and s_out
@@ -70,9 +73,14 @@ static bool send_message(char type, const void *data, size_t length) {
     return ok;
 }
 
-// Asks everyone on the home network who Turnip's brain is.
+// Asks everyone on the home network who Turnip's brain is. Away from home the
+// phone stands in for it.
 static bool find_server(struct sockaddr_in *out) {
     *out = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(PORT)};
+    if (net_away()) {
+        out->sin_addr.s_addr = net_gateway();
+        return out->sin_addr.s_addr != 0;
+    }
     if (strlen(SERVER_ADDRESS) > 0) {
         return inet_aton(SERVER_ADDRESS, &out->sin_addr) != 0;
     }
@@ -186,6 +194,7 @@ static void link_task(void *arg) {
             xSemaphoreGive(s_send_lock);
             ESP_LOGI(TAG, "connected to the PC at %s", inet_ntoa(server.sin_addr));
 
+            voice_set_ahead(net_away() ? AWAY_AHEAD_MS : HOME_AHEAD_MS);
             voice_farewell_clear();  // the PC sends it anew
             receive(sock);
 
