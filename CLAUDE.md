@@ -54,6 +54,8 @@ idf.py set-target esp32s3
 idf.py build
 ```
 
+이 PC에서는 `.\flash` 하나로 ESP-IDF 환경 준비, 빌드, 플래시(COM3)를 한 번에 한다. `.\flash monitor`는 로그까지 보여 주고, `.\flash -C tests/speaker`는 테스트 앱을 올린다.
+
 Wi-Fi를 쓰려면 `main/wifi_secrets.example.h`를 `main/wifi_secrets.h`로 복사해 이름과 비밀번호를 적는다. (2.4GHz만 지원) 없으면 오프라인 턴입으로 동작한다.
 
 PC용 스크립트는 처음 한 번만 환경을 만든다.
