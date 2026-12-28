@@ -196,7 +196,8 @@ class Robot:
         request, self.to_open = self.to_open, None
         if request is None or self.interrupted.is_set():
             return
-        # Turnip has just said what comes now, so a tool needs no notice.
+        # Turnip has just said what comes now, so a tool needs no notice. When the
+        # tool ends, the face simply comes back.
         self._opened_tool = request != b""
         self.send(b"O", request)
 
@@ -243,7 +244,8 @@ class Robot:
                         self.show(b"i")
                     if not self._opened_tool:
                         self.on_tools(data == b"\1")
-                    self._opened_tool = False
+                    if not self._tools:
+                        self._opened_tool = False
         except OSError:  # includes timeouts and closed connections
             pass
         self.close()

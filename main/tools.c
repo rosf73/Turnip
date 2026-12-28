@@ -41,12 +41,14 @@ static const tool_t *const s_places[ROWS][COLUMNS] = {
 static const char *TAG = "tools";
 static bool s_active;
 static const tool_t *s_running;  // NULL while the menu is shown
+static bool s_only_tool;         // started without the menu, so it ends without it
 static int s_row, s_column;
 static bool s_menu_drawn;
 
 void tools_enter(void) {
     s_active = true;
     s_running = NULL;
+    s_only_tool = false;
     s_row = 0;
     s_column = 0;
     s_menu_drawn = false;
@@ -67,6 +69,7 @@ void tools_open(const uint8_t *request, size_t length) {
             if (tool == NULL || tool->name != (char)request[0]) continue;
             s_row = row;
             s_column = column;
+            s_only_tool = true;
             start_focused(request + 1, length - 1);
             return;
         }
@@ -135,7 +138,11 @@ void tools_update(int64_t now_ms) {
     if (s_running != NULL) {
         s_running->update(now_ms);
         if (s_running->running()) return;
-        s_running = NULL;  // it ended by itself: back to the menu
+        if (s_only_tool) {  // it ended by itself: back to where it was started
+            leave();
+            return;
+        }
+        s_running = NULL;
         s_menu_drawn = false;
     }
     if (s_menu_drawn) return;
