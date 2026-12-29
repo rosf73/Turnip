@@ -4,12 +4,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-typedef enum {
-    NET_HOME,     // the PC is on the same network
-    NET_SUB,      // anywhere else, such as at work
-    NET_HOTSPOT,  // of a phone, which may pass everything on to the PC
-} net_place_t;
-
 // Starts connecting in the background and keeps trying. Without any known
 // network Turnip stays offline.
 void net_start(void);
@@ -24,11 +18,14 @@ void net_resume(const char *name, const char *password);
 // Waits until there is an IP address.
 void net_wait(void);
 
-// Which Wi-Fi this is, or which one is being tried.
-net_place_t net_place(void);
+// Home is the Wi-Fi where the PC was found the last time.
+bool net_at_home(void);
+// Whether to look for the PC on this Wi-Fi: at home, on one that was just
+// registered, and everywhere while no home is known. Not on others, where a
+// stranger could answer in place of the PC.
+bool net_may_be_home(void);
+// Call when the PC was found on this Wi-Fi.
+void net_found_home(void);
 
 // Counts the connections so far, to notice a new one.
 uint32_t net_session(void);
-
-// Address of the router, or of the phone, in network byte order. 0 if unknown.
-uint32_t net_gateway(void);

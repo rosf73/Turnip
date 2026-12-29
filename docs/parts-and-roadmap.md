@@ -209,12 +209,11 @@ flowchart LR
     BOT[턴입 ESP32] -->|회사 등 다른 Wi-Fi| TS((Tailscale))
     BOT -->|핫스팟| TS
     TS --> PC[집 PC<br/>음성 인식, LLM, 목소리]
-    BOT -.->|핫스팟, 전달 앱을 켰을 때| PHONE[휴대폰<br/>전달 앱 + Tailscale] -.-> TS
 ```
 
-- 턴입은 집 Wi-Fi, 휴대폰으로 등록한 Wi-Fi(최근 순), 다른 Wi-Fi(`SUB_SSID_1`), 핫스팟(`AWAY_SSID`) 순서로 찾아 연결한다. (`main/net.c`, `main/known_wifi.c`)
+- 턴입은 집 Wi-Fi, 휴대폰으로 등록한 다른 Wi-Fi(최근 순) 순서로 찾아 연결한다. 핫스팟도 같은 방법으로 등록한다. (`main/net.c`, `main/known_wifi.c`)
+- 같은 망에서 PC를 찾으면 그 Wi-Fi를 집으로 기억한다. 집을 알게 된 뒤에는 집과 방금 등록한 Wi-Fi에서만 PC를 찾는다. 낯선 Wi-Fi에서 다른 기기가 PC인 척 대답하는 것을 막기 위해서다. 이사하거나 공유기를 바꾸면 집에서 새 Wi-Fi를 등록하면 된다.
 - 집에서는 PC에 바로 연결한다. 다른 곳에서는 스스로 Tailscale에 접속하고, 내 기기 가운데 47800 포트로 대답하는 PC를 찾는다. (`main/tailnet.c`, `main/link.c`)
-- 핫스팟에서는 휴대폰의 전달 앱을 먼저 찾아보고, 없으면 Tailscale로 접속한다. 전달 앱은 필수가 아니라 예비 방법이다.
 - 집 밖에서는 목소리를 0.8초 모은 뒤 재생한다.
 - 서버가 켜져 있는 동안에는 집 PC가 절전에 들어가지 않는다. PC가 꺼져 있으면 오프라인 턴입으로 동작한다.
 - 이름과 비밀번호만 넣는 2.4GHz Wi-Fi만 쓸 수 있다. 아이디로 로그인하거나 로그인 화면이 뜨는 Wi-Fi에는 연결하지 못한다.
@@ -222,19 +221,10 @@ flowchart LR
 준비 (한 번만):
 
 1. 집 PC에 Tailscale을 설치하고 로그인한다.
-2. `main/wifi_secrets.h`에 다른 Wi-Fi(`SUB_SSID_1`, `SUB_PASSWORD_1`)와 핫스팟(`AWAY_SSID`, `AWAY_PASSWORD`)을 적고 `.\flash`로 올린다. 핫스팟은 2.4GHz로 바꾼다.
+2. 집, 회사, 핫스팟을 그 신호가 잡히는 곳에서 휴대폰으로 등록한다. (아래 "휴대폰으로 Wi-Fi 등록") 핫스팟은 2.4GHz로 바꾼다.
 3. 턴입을 처음 등록할 때는 집이 아닌 Wi-Fi에서 `.\flash monitor`로 로그를 보고, 나온 주소를 열어 PC와 같은 계정으로 승인한다.
 
 나갈 때는 집 PC에서 서버를 켜 두기만 하면 된다.
-
-예비 방법 (전달 앱): 휴대폰에 [Termux](https://f-droid.org/packages/com.termux/)와 Tailscale을 설치하고, Termux에서 `pkg install socat`을 한 번 실행해 둔다. 쓸 때는 Tailscale과 핫스팟을 켜고 다음을 실행해 둔다. (주소는 Tailscale 앱에 보이는 집 PC의 주소)
-
-```bash
-termux-wake-lock
-socat TCP-LISTEN:47800,fork,reuseaddr,nodelay TCP:집PC의Tailscale주소:47800,nodelay
-```
-
-전달 앱 시험 결과 (2026-12-28): 집 Wi-Fi를 못 찾으면 약 10초 만에 다른 Wi-Fi로 넘어가 연결했다. PC에서 이동통신망을 흉내 낸 중계(한쪽 80ms 지연, 초당 250KB, 가끔 0.35초 멈춤)를 거쳐 6초짜리 소리 3번을 끊김 없이 재생했고, 마이크 소리도 빠짐없이 전달했다. 이어서 집에서 휴대폰의 핫스팟, Termux, Tailscale을 거쳐 대화가 되는 것을 확인했다.
 
 #### 휴대폰으로 Wi-Fi 등록
 
@@ -246,7 +236,7 @@ socat TCP-LISTEN:47800,fork,reuseaddr,nodelay TCP:집PC의Tailscale주소:47800,
 4. Wi-Fi를 고르고 비밀번호를 적는다. 연결되면 초록색 체크가 나오고 저장된다.
 
 - 번호는 시작할 때마다 바뀐다. 5번 틀리거나 5분이 지나면 끝난다.
-- 연결에 성공한 Wi-Fi만 저장한다. 최근 5개까지 기억하고, 같은 이름을 다시 등록하면 비밀번호를 바꾼다. 비밀번호는 보드 안에 암호화하지 않고 저장한다.
+- 연결에 성공한 Wi-Fi만 저장한다. 최근 5개까지 기억하고(집은 오래돼도 잊지 않는다), 같은 이름을 다시 등록하면 비밀번호를 바꾼다. 비밀번호는 보드 안에 암호화하지 않고 저장한다.
 - 등록하는 동안에는 Wi-Fi가 끊기므로 PC와의 연결도 끊긴다. 끝나면 저절로 다시 연결한다.
 - 공식 앱은 Wi-Fi 등록만 할 수 있다. 다른 기능도 블루투스로 하려면 앱을 직접 만들어야 하고, 공개된 [Android 라이브러리](https://github.com/espressif/esp-idf-provisioning-android)로 같은 펌웨어에 연결할 수 있다.
 - 보드 시험 (2026-12-30): 휴대폰이 보낼 값을 시험 코드로 넣어, 틀린 비밀번호 뒤 다시 하기, 등록, Tailscale로 PC 연결, 취소, 재부팅 뒤 기억하기를 확인했다. 내부 메모리는 블루투스를 켰을 때 약 77KB, Tailscale까지 켜져 있으면 약 23KB 남는다. 실제 앱(Android, v2.6.0)으로도 등록되는 것을 확인했다.

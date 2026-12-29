@@ -171,7 +171,7 @@ static void test_task(void *arg) {
         if (!was_connected) {
             was_connected = true;
             ESP_LOGI(TAG, "connected to Tailscale after %d s, %s", (now_ms() - since) / 1000,
-                     net_place() == NET_HOME ? "at home" : "away from home");
+                     net_at_home() ? "at home" : "away from home");
         }
         microlink_peer_info_t pc;
         if (!find_pc(&pc)) {

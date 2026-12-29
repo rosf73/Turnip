@@ -76,7 +76,7 @@ static bool send_message(char type, const void *data, size_t length) {
     return ok;
 }
 
-// Asks everyone on the home network who Turnip's brain is.
+// Asks everyone on the same Wi-Fi who Turnip's brain is.
 static bool find_server(struct sockaddr_in *out) {
     *out = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(PORT)};
     if (strlen(SERVER_ADDRESS) > 0) {
@@ -130,17 +130,12 @@ static int open_connection(const struct sockaddr_in *server) {
 
 // Returns a connection that may be to the PC, or -1.
 static int find_way(struct sockaddr_in *server) {
-    if (net_place() == NET_HOME) {
-        return find_server(server) ? open_connection(server) : -1;
+    if (net_may_be_home()) {
+        int sock = find_server(server) ? open_connection(server) : -1;
+        if (sock >= 0) net_found_home();
+        if (sock >= 0 || net_at_home()) return sock;
     }
     *server = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(PORT)};
-    if (net_place() == NET_HOTSPOT) {
-        // The phone may pass everything on by itself. It then also makes up for
-        // what the mobile network loses, better than this chip can.
-        server->sin_addr.s_addr = net_gateway();
-        int sock = server->sin_addr.s_addr ? open_connection(server) : -1;
-        if (sock >= 0) return sock;
-    }
     tailnet_use();
     uint32_t devices[MAX_DEVICES];
     size_t count = tailnet_devices(devices, MAX_DEVICES);
@@ -219,7 +214,7 @@ static void link_task(void *arg) {
             xSemaphoreGive(s_send_lock);
             ESP_LOGI(TAG, "connected to the PC at %s", inet_ntoa(server.sin_addr));
 
-            voice_set_ahead(net_place() == NET_HOME ? HOME_AHEAD_MS : AWAY_AHEAD_MS);
+            voice_set_ahead(net_at_home() ? HOME_AHEAD_MS : AWAY_AHEAD_MS);
             voice_farewell_clear();  // the PC sends it anew
             receive(sock);
 

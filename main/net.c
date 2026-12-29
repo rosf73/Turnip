@@ -25,13 +25,18 @@ static TimerHandle_t s_retry;
 static esp_netif_t *s_netif;
 
 static atomic_int s_network;  // the one in use
-static atomic_int s_place;    // where that is
+static atomic_bool s_at_home;
+static atomic_bool s_new;     // just registered
 static atomic_bool s_paused;
 static atomic_uint s_session;
 
 static const char *place_name(void) {
-    int place = atomic_load(&s_place);
-    return place == NET_HOME ? "home" : place == NET_HOTSPOT ? "hotspot" : "other";
+    return atomic_load(&s_at_home) ? "home" : "other";
+}
+
+static void set_network(int network) {
+    atomic_store(&s_network, network);
+    atomic_store(&s_at_home, !strcmp(known_wifi(network)->name, known_wifi_home()));
 }
 
 static esp_err_t choose(int network) {
@@ -39,8 +44,7 @@ static esp_err_t choose(int network) {
     strncpy((char *)config.sta.ssid, known_wifi(network)->name, sizeof(config.sta.ssid));
     strncpy((char *)config.sta.password, known_wifi(network)->password,
             sizeof(config.sta.password));
-    atomic_store(&s_network, network);
-    atomic_store(&s_place, known_wifi(network)->place);
+    set_network(network);
     return esp_wifi_set_config(WIFI_IF_STA, &config);
 }
 
@@ -48,7 +52,7 @@ static void retry(TimerHandle_t timer) {
     if (!atomic_load(&s_paused)) esp_wifi_connect();
 }
 
-// Lists what the robot can see, to compare with the names in wifi_secrets.h.
+// Lists what the robot can see, to compare with the registered names.
 static void show_networks(void) {
     static wifi_ap_record_t found[20];
     uint16_t count = sizeof(found) / sizeof(found[0]);
@@ -76,7 +80,10 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
         // 201: name not found, 15 or 202: wrong password
         ESP_LOGW(TAG, "no %s Wi-Fi (reason %d), trying again", place_name(), event->reason);
         // After a lost connection the same one gets another chance first.
-        if (!was_up && next != network) ESP_ERROR_CHECK_WITHOUT_ABORT(choose(next));
+        if (!was_up && next != network) {
+            atomic_store(&s_new, false);
+            ESP_ERROR_CHECK_WITHOUT_ABORT(choose(next));
+        }
         int wait_ms = !was_up && next > network ? NEXT_MS : RETRY_MS;
         xTimerChangePeriod(s_retry, pdMS_TO_TICKS(wait_ms), 0);  // also starts it
         static bool s_shown;
@@ -142,6 +149,7 @@ bool net_paused(void) {
 
 void net_resume(const char *name, const char *password) {
     int network = name ? known_wifi_add(name, password) : 0;
+    atomic_store(&s_new, name != NULL);
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_ps(WIFI_PS_NONE));
     wifi_ap_record_t now;
@@ -149,8 +157,7 @@ void net_resume(const char *name, const char *password) {
     bool up = name && esp_wifi_sta_get_ap_info(&now) == ESP_OK && !strcmp((char *)now.ssid, name) &&
               esp_netif_get_ip_info(s_netif, &info) == ESP_OK && info.ip.addr != 0;
     if (up) {
-        atomic_store(&s_network, network);
-        atomic_store(&s_place, known_wifi(network)->place);
+        set_network(network);
         atomic_store(&s_paused, false);
         // From here on on_event() notices if it is lost; not before.
         if (esp_wifi_sta_get_ap_info(&now) == ESP_OK) {
@@ -171,15 +178,21 @@ void net_wait(void) {
     xEventGroupWaitBits(s_events, HAS_ADDRESS, pdFALSE, pdTRUE, portMAX_DELAY);
 }
 
-net_place_t net_place(void) {
-    return atomic_load(&s_place);
+bool net_at_home(void) {
+    return atomic_load(&s_at_home);
+}
+
+bool net_may_be_home(void) {
+    return net_at_home() || atomic_load(&s_new) || known_wifi_home()[0] == '\0';
+}
+
+void net_found_home(void) {
+    if (net_at_home() || net_paused()) return;
+    known_wifi_set_home(known_wifi(atomic_load(&s_network))->name);
+    atomic_store(&s_at_home, true);
+    ESP_LOGI(TAG, "this Wi-Fi is home");
 }
 
 uint32_t net_session(void) {
     return atomic_load(&s_session);
-}
-
-uint32_t net_gateway(void) {
-    esp_netif_ip_info_t info;
-    return esp_netif_get_ip_info(s_netif, &info) == ESP_OK ? info.gw.addr : 0;
 }

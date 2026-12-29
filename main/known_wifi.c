@@ -1,5 +1,6 @@
 #include "known_wifi.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 #include "esp_err.h"
@@ -12,51 +13,44 @@
 #include "wifi_secrets.example.h"
 #endif
 
-// Older copies of wifi_secrets.h do not have these.
-#ifndef AWAY_SSID
-#define AWAY_SSID ""
-#define AWAY_PASSWORD ""
-#endif
-#ifndef SUB_SSID_1
-#define SUB_SSID_1 ""
-#define SUB_PASSWORD_1 ""
-#endif
-
 #define STORAGE "known_wifi"
-#define FROM_FILE 3
+#define FROM_FILE 1
 
 static const char *TAG = "known_wifi";
 
-// Stored like this, not encrypted.
-typedef struct {
-    char name[33], password[65];
-} saved_t;
-
-static saved_t s_saved[KNOWN_WIFI_SAVED];  // an empty name ends the list
+// Stored like this, not encrypted. An empty name ends the list.
+static known_wifi_t s_saved[KNOWN_WIFI_SAVED];
+static char s_home[33];
 static known_wifi_t s_all[FROM_FILE + KNOWN_WIFI_SAVED];
 static int s_count;
 
-static void append(net_place_t place, const char *name, const char *password) {
+static bool same(const known_wifi_t *a, const char *name, const char *password) {
+    return !strcmp(a->name, name) && !strcmp(a->password, password);
+}
+
+static void append(const char *name, const char *password) {
     if (strlen(name) == 0) return;
+    for (int i = 0; i < s_count; i++) {
+        if (same(&s_all[i], name, password)) return;
+    }
     known_wifi_t *wifi = &s_all[s_count++];
-    wifi->place = place;
     strlcpy(wifi->name, name, sizeof(wifi->name));
     strlcpy(wifi->password, password, sizeof(wifi->password));
 }
 
+static void list_those(bool at_home) {
+    for (int i = 0; i < KNOWN_WIFI_SAVED; i++) {
+        bool is_home = !strcmp(s_saved[i].name, s_home);
+        if (is_home == at_home) append(s_saved[i].name, s_saved[i].password);
+    }
+    bool is_home = !strcmp(WIFI_SSID, s_home);
+    if (is_home == at_home) append(WIFI_SSID, WIFI_PASSWORD);
+}
+
 static void list_all(void) {
     s_count = 0;
-    append(NET_HOME, WIFI_SSID, WIFI_PASSWORD);
-    for (int i = 0; i < KNOWN_WIFI_SAVED; i++) {
-        const char *name = s_saved[i].name;
-        // One from the file may be registered again, with a new password.
-        net_place_t place = !strcmp(name, WIFI_SSID)   ? NET_HOME
-                            : !strcmp(name, AWAY_SSID) ? NET_HOTSPOT
-                                                       : NET_SUB;
-        append(place, name, s_saved[i].password);
-    }
-    append(NET_SUB, SUB_SSID_1, SUB_PASSWORD_1);
-    append(NET_HOTSPOT, AWAY_SSID, AWAY_PASSWORD);
+    list_those(true);
+    list_those(false);
 }
 
 void known_wifi_load(void) {
@@ -66,6 +60,8 @@ void known_wifi_load(void) {
         if (nvs_get_blob(storage, "list", s_saved, &size) != ESP_OK || size != sizeof(s_saved)) {
             memset(s_saved, 0, sizeof(s_saved));
         }
+        size = sizeof(s_home);
+        if (nvs_get_str(storage, "home", s_home, &size) != ESP_OK) s_home[0] = '\0';
         nvs_close(storage);
     }
     list_all();
@@ -76,6 +72,7 @@ static void save(void) {
     esp_err_t err = nvs_open(STORAGE, NVS_READWRITE, &storage);
     if (err == ESP_OK) {
         err = nvs_set_blob(storage, "list", s_saved, sizeof(s_saved));
+        if (err == ESP_OK) err = nvs_set_str(storage, "home", s_home);
         if (err == ESP_OK) err = nvs_commit(storage);
         nvs_close(storage);
     }
@@ -93,6 +90,8 @@ const known_wifi_t *known_wifi(int index) {
 int known_wifi_add(const char *name, const char *password) {
     int old = 0;  // the place that becomes free
     while (old < KNOWN_WIFI_SAVED - 1 && strcmp(s_saved[old].name, name) != 0) old++;
+    bool is_home = s_saved[old].name[0] != '\0' && !strcmp(s_saved[old].name, s_home);
+    if (is_home && strcmp(s_saved[old].name, name) != 0) old--;
     memmove(&s_saved[1], &s_saved[0], old * sizeof(s_saved[0]));
     memset(&s_saved[0], 0, sizeof(s_saved[0]));
     strlcpy(s_saved[0].name, name, sizeof(s_saved[0].name));
@@ -100,7 +99,17 @@ int known_wifi_add(const char *name, const char *password) {
     save();
     list_all();
     for (int i = 0; i < s_count; i++) {
-        if (!strcmp(s_all[i].name, name) && !strcmp(s_all[i].password, password)) return i;
+        if (same(&s_all[i], name, password)) return i;
     }
     return 0;
+}
+
+const char *known_wifi_home(void) {
+    return s_home;
+}
+
+void known_wifi_set_home(const char *name) {
+    if (!strcmp(s_home, name)) return;
+    strlcpy(s_home, name, sizeof(s_home));
+    save();
 }

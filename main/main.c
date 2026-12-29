@@ -6,7 +6,7 @@
 // The rest of the time, or without the PC, Turnip behaves as in offline.c. All
 // this is friend mode; in quick tool mode (tools.c) a menu takes the place of
 // the face.
-// Wiring is in board_pins.h, the Wi-Fi password in wifi_secrets.h.
+// Wiring is in board_pins.h. The Wi-Fi is registered with a phone (wifi_setup.h).
 
 #include <stdbool.h>
 #include <stdint.h>
