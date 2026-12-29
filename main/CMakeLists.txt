@@ -15,6 +15,12 @@ idf_component_register(
         "talk.c"
         "tools.c"
         "voice.c"
+        "volume.c"
         "wake.c"
     INCLUDE_DIRS "."
+    EMBED_FILES
+        "sounds/volume_down.ulaw"
+        "sounds/volume_highest.ulaw"
+        "sounds/volume_lowest.ulaw"
+        "sounds/volume_up.ulaw"
 )

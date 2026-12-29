@@ -16,6 +16,7 @@
 #include "net.h"
 #include "tailnet.h"
 #include "voice.h"
+#include "volume.h"
 
 #if __has_include("wifi_secrets.h")
 #include "wifi_secrets.h"
@@ -171,6 +172,8 @@ static void on_message(char type, const uint8_t *data, size_t length) {
         voice_farewell_add(data, length / sizeof(int16_t));
     } else if (type == 'F') {
         voice_farewell_ready();
+    } else if (type == 'L' && length == 1) {
+        volume_change(data[0] ? 1 : -1);
     } else if (type == 'O' && length <= sizeof(((link_tools_t *)0)->data)) {
         link_tools_t tools = {.length = length};
         memcpy(tools.data, data, length);

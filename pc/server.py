@@ -3,12 +3,13 @@
 Usage, from the project root:
     pc/.venv/Scripts/python pc/server.py
 
-The robot finds this PC on the home Wi-Fi by itself; away from home it comes
-through a phone (docs/parts-and-roadmap.md). While this runs, the PC does not go
-to sleep. Call Turnip by its name,
-together with what you want to say or alone, or press the record button of the
-remote; the answer comes from the robot's speaker. After an answer Turnip keeps
-listening for a moment, so a conversation needs only one call.
+The robot finds this PC by itself, on the home Wi-Fi or from elsewhere through
+Tailscale (docs/parts-and-roadmap.md). While this runs, the PC does not go to
+sleep. Call Turnip by its name, together with what you want to say or alone, or
+press the record button of the remote; the answer comes from the robot's
+speaker. Pressing the button while speaking gets the answer at once. After an
+answer Turnip keeps listening for a moment, so a conversation needs only one
+call.
 
 To notice its name this PC turns everything the robot hears into text. What was
 not said to Turnip is thrown away at once, without printing it. What was said to
@@ -34,6 +35,8 @@ How the two talk (port 47800):
                          O  open quick tool mode: nothing for its menu, or
                             the letter of a tool to start and data for it:
                             l  lottery, 7 numbers with the bonus last
+                         L  volume one step up (1) or down (0); the robot says
+                            so by itself. An E after it tells when that is over
         both ways        P  still here, every second
 """
 
@@ -66,12 +69,20 @@ LOST_AFTER = 6  # seconds without a word from the robot
 FIRST_WAIT = 8    # seconds to wait for someone to start speaking
 FOLLOW_WAIT = 5   # the same, after an answer
 END_SILENCE = 1.2  # seconds of silence that end what someone says; people pause up to 0.9
-MAX_SPEECH = 60   # seconds
+MAX_TURN = 30     # seconds from starting to listen until Turnip answers what it has heard
 CHECK_CALL = 15   # seconds of talk after which to look for the name without waiting for its end
 CALL_OVERLAP = 2  # seconds of it looked at again, as the name may be cut in two
 CHECK_EVERY = 0.2
 CHECK_LAST = 4    # seconds of sound looked at each time
 PADDING = 0.3     # seconds kept around the speech
+
+# In a conversation, quieter speech is not meant for Turnip. It is compared with
+# the loudest 32 ms, on the scale of main/wake.c: a normal voice at 50 cm has
+# 120000 to 170000, and half of that at twice the distance.
+MIN_LOUDNESS = 50000
+LOUDNESS = 1 << 20  # what a loudness of 1.0 in the received sound is on that scale
+LOUD_BLOCK = 512    # samples in 32 ms
+NEAR_LOUD = 0.5     # seconds around loud speech in which quieter speech belongs to it
 
 # Ways in which speech recognition writes "턴입" and "턴입아". Forms with a
 # particle, such as "턴입이", are left out: they talk about Turnip, not to it.
@@ -137,6 +148,15 @@ class RobotSpeaker:
             if number == self._number:
                 self._over.set()
 
+    def change_volume(self, step):
+        """Have the robot change its volume and say so; wait() works for this, too."""
+        with self._lock:
+            number = self._next()
+            self._over.clear()
+            self._latest = time.perf_counter() + VOICE_LATE
+            self._robot.send(b"L", bytes([step > 0]))
+            self._robot.send(b"E", bytes([number]))
+
     def _next(self):
         """End the current sound and return the number for another."""
         self._number = self._number % 255 + 1
@@ -164,6 +184,7 @@ class Robot:
         self.interrupted = threading.Event()  # stop the conversation, see friend_mode()
         self.on_tools = lambda active: None  # called when quick tool mode changes
         self.to_open = None  # for open_tools(), once Turnip has finished speaking
+        self.volume_step = None  # the same for change_volume(): 1 or -1
         self._opened_tool = False
         self._tools = False  # it is in quick tool mode
         self.sound = queue.Queue()
@@ -204,6 +225,15 @@ class Robot:
         self._opened_tool = request != b""
         self.send(b"O", request)
 
+    def change_volume(self):
+        """Do what volume_step says, and wait until the robot has said so."""
+        step, self.volume_step = self.volume_step, None
+        if step is None or self.interrupted.is_set():
+            return
+        self.show(b"s")
+        self.speaker.change_volume(step)
+        self.speaker.wait(self.interrupted)
+
     def keep_farewell(self, sound):
         """Give the robot what to say once this PC is gone."""
         for start in range(0, len(sound), VOICE_PIECE):
@@ -243,7 +273,7 @@ class Robot:
                     if self._tools:
                         self.interrupted.set()
                         self.talk.clear()
-                        self.to_open = None
+                        self.to_open = self.volume_step = None
                         self.show(b"i")
                     if not self._opened_tool:
                         self.on_tools(data == b"\1")
@@ -299,17 +329,33 @@ class Door:
         return self.robot
 
 
-def find_speech(sound, level):
+def loudness_of(sound):
+    """Return the loudness of each 32 ms, on the scale of MIN_LOUDNESS."""
+    blocks = sound[:len(sound) // LOUD_BLOCK * LOUD_BLOCK].reshape(-1, LOUD_BLOCK)
+    return np.sqrt((blocks ** 2).mean(axis=1)) * LOUDNESS
+
+
+def find_speech(sound, level, min_loudness=0):
     """Return (start, end) of the speech in seconds, or None.
 
     level: the loudest sample around; the sound may be only a part of it.
+    min_loudness: leave out speech that is quieter and not next to louder speech.
     """
     # The robot sends quiet sound, and the detector is used to louder voices.
     options = VadOptions(min_silence_duration_ms=100, speech_pad_ms=0,
                          min_speech_duration_ms=200)
     louder = (sound * (0.6 / max(level, 0.02))).astype(np.float32)
-    parts = get_speech_timestamps(louder, options)
-    return (parts[0]["start"] / RATE, parts[-1]["end"] / RATE) if parts else None
+    parts = [(part["start"] / RATE, part["end"] / RATE)
+             for part in get_speech_timestamps(louder, options)]
+    if min_loudness:
+        loud = np.flatnonzero(loudness_of(sound) >= min_loudness) * LOUD_BLOCK / RATE
+        kept = []
+        for start, end in parts:
+            near = loud[(loud > start - NEAR_LOUD) & (loud < end + NEAR_LOUD)]
+            if len(near):
+                kept.append((max(start, near[0] - NEAR_LOUD), min(end, near[-1] + NEAR_LOUD)))
+        parts = kept
+    return (parts[0][0], parts[-1][1]) if parts else None
 
 
 class Ear:
@@ -320,6 +366,7 @@ class Ear:
 
     def __init__(self, robot):
         self.robot = robot
+        self.min_loudness = 0  # of speech that counts
         self.forget()
 
     def forget(self):
@@ -343,9 +390,19 @@ class Ear:
 
     @property
     def finished(self):
-        """Whether someone has spoken and then stopped, or spoken for too long."""
-        return self.start is not None and (self.length - self.end > END_SILENCE
-                                           or self.spoken > MAX_SPEECH)
+        """Whether someone has spoken and then stopped."""
+        return self.start is not None and self.length - self.end > END_SILENCE
+
+    @property
+    def loudness(self):
+        """Of the speech, or of what was too quiet to count as such; 0 without any."""
+        speech = (self.start, self.end)
+        if self.start is None and len(self.sound):
+            speech = find_speech(self.sound, np.abs(self.sound).max())
+        if not speech or speech[0] is None:
+            return 0
+        start, end = (round(seconds * RATE) for seconds in speech)
+        return loudness_of(self.sound[start:end]).max(initial=0)
 
     def hear(self):
         """Wait for the next CHECK_EVERY seconds of sound."""
@@ -359,7 +416,7 @@ class Ear:
             missing -= len(block)
         self.sound = np.concatenate([self.sound, *blocks])
         skipped = max(0, len(self.sound) - round(CHECK_LAST * RATE))
-        speech = find_speech(self.sound[skipped:], np.abs(self.sound).max())
+        speech = find_speech(self.sound[skipped:], np.abs(self.sound).max(), self.min_loudness)
         if speech:
             if self.start is None:
                 self.start = skipped / RATE + speech[0]
@@ -414,7 +471,23 @@ def tools_for(robot):
                 f"추첨이 끝났다. 나온 번호는 {', '.join(map(str, numbers[:6]))}이고 "
                 f"보너스 번호는 {numbers[6]}이다.")
 
+    def louder():
+        robot.volume_step = 1
+        return None, "볼륨을 한 단계 키웠다."
+
+    def quieter():
+        robot.volume_step = -1
+        return None, "볼륨을 한 단계 줄였다."
+
     return [
+        chat.Tool("볼륨 키우기",
+                  "로봇의 목소리를 한 단계 크게 한다. "
+                  "예: 볼륨 키워줘, 소리 좀 높여줘, 목소리가 작아서 안 들려, 더 크게 말해줘",
+                  louder),
+        chat.Tool("볼륨 줄이기",
+                  "로봇의 목소리를 한 단계 작게 한다. "
+                  "예: 볼륨 줄여줘, 소리 좀 낮춰줘, 목소리가 너무 커, 조용히 말해줘",
+                  quieter),
         chat.Tool("빠른 도구 모드 열기",
                   "화면을 빠른 도구 사용 모드(도구 메뉴)로 바꾼다. "
                   "예: 빠른 도구 모드로 가줘, 도구 메뉴 열어줘",
@@ -464,6 +537,7 @@ def wait_for_call(robot, ear, whisper):
     def stopped():
         return not robot.alive or robot.interrupted.is_set() or robot.talk.is_set()
 
+    ear.min_loudness = 0  # hear the name from afar, too
     ear.forget()
     robot.show(b"w")
     while not stopped():
@@ -484,8 +558,9 @@ def wait_for_call(robot, ear, whisper):
 class Answer(threading.Thread):
     """Works out an answer and speaks it, unless it is cancelled before that."""
 
-    def __init__(self, robot, whisper, turnip, speaker, sound, text, before):
-        """text: what is said in the sound, if already known.
+    def __init__(self, robot, whisper, turnip, speaker, ear, text, before):
+        """ear: has heard what to answer.
+        text: what that is, if already known.
         before: the cancelled answer that this one replaces, or None.
         """
         super().__init__(daemon=True)
@@ -493,7 +568,8 @@ class Answer(threading.Thread):
         self.whisper = whisper
         self.turnip = turnip
         self.speaker = speaker
-        self.sound = sound
+        self.sound = ear.speech()
+        self.loudness = ear.loudness
         self.text = text
         self.begun = False  # Turnip speaks, so it is too late to cancel
         self.error = None
@@ -549,9 +625,9 @@ class Answer(threading.Thread):
         self.speaker.finish()
         if not self._begin():  # it may have been an answer without words
             self.turnip.restore(saved)
-            self.robot.to_open = None
+            self.robot.to_open = self.robot.volume_step = None
             return
-        times = f"받아쓰기 {heard - start:.1f}초"
+        times = f"소리 크기 {self.loudness:.0f}, 받아쓰기 {heard - start:.1f}초"
         if self.speaker.first_sound:
             times += f", 첫 소리 {self.speaker.first_sound - start:.1f}초"
         print(f"턴입: {answer.strip()}\n      ({times})", flush=True)
@@ -559,11 +635,14 @@ class Answer(threading.Thread):
         self.turnip.remember_exchange()
 
 
-def goes_on(robot, ear, answer):
-    """Listen until Turnip begins to answer; return whether someone spoke again."""
+def goes_on(robot, ear, answer, until):
+    """Listen until Turnip begins to answer; return whether someone spoke again.
+
+    until: when to stop listening in any case. The talk button does so, too.
+    """
     said_until = ear.end
     while answer.is_alive() and not answer.begun and not robot.interrupted.is_set():
-        if ear.spoken > MAX_SPEECH:
+        if time.monotonic() > until or robot.talk.is_set():
             answer.join(CHECK_EVERY)
             continue
         ear.hear()
@@ -580,9 +659,12 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
     turnip.begin_conversation()
     speaker.stop()  # or the microphone would hear a notice
     turnip.tools = {tool.name: tool for tool in tools_for(robot)}
-    robot.to_open = None
+    robot.to_open = robot.volume_step = None
+    ear.min_loudness = MIN_LOUDNESS
     wait = FIRST_WAIT
     answer = None
+    begun = time.monotonic()  # to listen
+    until = begun + MAX_TURN
     if text is None:
         ear.forget()
         robot.show(b"l")
@@ -590,15 +672,24 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
         text = None  # there is more to come
         robot.show(b"l")
     while robot.alive and not robot.interrupted.is_set():
-        if not ear.finished:
+        if robot.talk.is_set():
+            robot.talk.clear()
+            if ear.start is not None:  # or there would be nothing to answer
+                ear.hear()  # the last word
+                until = 0
+        # In a noisy place someone always seems to be speaking.
+        if not ear.finished and time.monotonic() < until:
             ear.hear()
-            if ear.start is None and ear.length > wait:
+            if ear.start is None and time.monotonic() - begun > wait:
+                if ear.loudness:
+                    print(f"(작은 말소리는 듣지 않았습니다: 크기 {ear.loudness:.0f}, "
+                          f"기준 {MIN_LOUDNESS})", flush=True)
                 break
             continue
         robot.show(b"t")
-        answer = Answer(robot, whisper, turnip, speaker, ear.speech(), text, before=answer)
+        answer = Answer(robot, whisper, turnip, speaker, ear, text, before=answer)
         text = None
-        if goes_on(robot, ear, answer):
+        if goes_on(robot, ear, answer, until):
             robot.show(b"l")
             continue
         if robot.interrupted.is_set():
@@ -612,9 +703,13 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
         if robot.to_open is not None:
             robot.open_tools()
             break  # quick tool mode has no conversation
+        robot.change_volume()
         time.sleep(0.3)  # let the last word fade before listening again
         wait = FOLLOW_WAIT
         answer = None
+        begun = time.monotonic()
+        until = begun + MAX_TURN
+        robot.talk.clear()  # pressed while Turnip was speaking
         ear.forget()
         robot.show(b"l")
     if answer:

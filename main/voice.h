@@ -20,13 +20,20 @@ void voice_init(void (*on_end)(uint8_t number));
 // How much of a sound must have arrived before it starts: Wi-Fi is not steady.
 void voice_set_ahead(int ms);
 
+// 1 is all that the amplifier can be asked for.
+void voice_set_volume(float share);
+
+// Says something that is a part of the firmware (pc/make_sounds.py). A sound from
+// the PC waits meanwhile and then goes on; an earlier notice ends.
+void voice_notice(const uint8_t *ulaw, size_t count);
+
 // Adds sound; the samples need not be aligned. Waits while there is no room.
 void voice_write(const void *samples, size_t count);
 
 // Marks the end of the sound. Nobody is told about the end of number 0.
 void voice_end(uint8_t number);
 
-// Falls silent and forgets what has not been played yet.
+// Forgets the sound that has not been played yet, but not a notice.
 void voice_stop(void);
 
 // Whether something is being played. The microphone would hear it.

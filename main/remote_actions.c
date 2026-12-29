@@ -3,6 +3,7 @@
 #include "esp_log.h"
 #include "link.h"
 #include "tools.h"
+#include "volume.h"
 
 static const char *TAG = "remote";
 
@@ -31,11 +32,11 @@ static void on_mouse(void) {
 }
 
 static void on_volume_up(void) {
-    // TODO
+    volume_change(1);
 }
 
 static void on_volume_down(void) {
-    // TODO
+    volume_change(-1);
 }
 
 static void on_123_321(void) {

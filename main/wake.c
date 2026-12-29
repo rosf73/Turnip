@@ -6,7 +6,7 @@
 
 // Loudest 32 ms measured after the high-pass: 328k speaking loudly, 167k in a
 // normal voice, 122k at 50 cm with a TV on.
-#define WAKE_RMS 200000.0f
+#define WAKE_RMS 180000.0f
 #define OUTLIER_RMS 1000000.0f  // no voice is this loud: ignore the block
 #define WAKE_BLOCKS 2           // in a row, so that a single click is not enough
 #define LOG_RMS 100000.0f       // show near misses, to help tune WAKE_RMS

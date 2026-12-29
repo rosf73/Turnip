@@ -30,6 +30,7 @@
 #include "talk.h"
 #include "tools.h"
 #include "voice.h"
+#include "volume.h"
 
 static const char *TAG = "turnip";
 
@@ -59,7 +60,9 @@ void app_main(void) {
     voice_init(link_sound_ended);
     talk_init();
     offline_init(esp_timer_get_time() / 1000, esp_random());
-    if (net_start()) link_start();
+    bool online = net_start();
+    volume_init();
+    if (online) link_start();
     ESP_LOGI(TAG, "face up");
 
     offline_state_t last_idle = OFFLINE_AWAKE;
