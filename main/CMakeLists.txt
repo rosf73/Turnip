@@ -3,6 +3,7 @@ idf_component_register(
         "main.c"
         "display.c"
         "face.c"
+        "known_wifi.c"
         "led.c"
         "link.c"
         "lottery.c"
@@ -17,6 +18,7 @@ idf_component_register(
         "voice.c"
         "volume.c"
         "wake.c"
+        "wifi_setup.c"
     INCLUDE_DIRS "."
     EMBED_FILES
         "sounds/volume_down.ulaw"

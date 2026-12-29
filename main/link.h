@@ -15,7 +15,7 @@ typedef enum {
     LINK_SPEAK,
 } link_state_t;
 
-// Call once, after voice_init() and after net_start() succeeded.
+// Call once, after voice_init() and net_start().
 void link_start(void);
 
 bool link_connected(void);

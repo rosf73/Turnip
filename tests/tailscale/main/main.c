@@ -199,7 +199,7 @@ static void test_task(void *arg) {
 }
 
 void app_main(void) {
-    if (!net_start()) return;
+    net_start();
     net_wait();
     microlink_config_t config = {
         .device_name = "turnip",

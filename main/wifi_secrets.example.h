@@ -5,7 +5,8 @@
 #define WIFI_SSID ""
 #define WIFI_PASSWORD ""
 
-// Used when the Wi-Fi at home is not there, in this order. Leave a name empty to
+// Used when the Wi-Fi at home is not there, in this order, after those registered
+// with a phone (wifi_setup.h). Leave a name empty to
 // skip it. From there Turnip reaches the PC through Tailscale; see "외부 연결" in
 // docs/parts-and-roadmap.md.
 

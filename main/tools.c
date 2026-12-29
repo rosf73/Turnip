@@ -5,6 +5,7 @@
 #include "display.h"
 #include "esp_log.h"
 #include "lottery.h"
+#include "wifi_setup.h"
 
 #define ROWS 2
 #define COLUMNS 2
@@ -32,9 +33,16 @@ static void start_lottery(const uint8_t *data, size_t length) {
 static const tool_t s_lottery = {'l', lottery_draw_icon, start_lottery, lottery_stop,
                                  lottery_running, lottery_update};
 
+static void start_wifi_setup(const uint8_t *data, size_t length) {
+    wifi_setup_start();
+}
+
+static const tool_t s_wifi_setup = {'w', wifi_setup_draw_icon, start_wifi_setup, wifi_setup_stop,
+                                    wifi_setup_running, wifi_setup_update};
+
 // NULL is an empty place. The first one must not be empty.
 static const tool_t *const s_places[ROWS][COLUMNS] = {
-    {&s_lottery, NULL},
+    {&s_lottery, &s_wifi_setup},
     {NULL, NULL},
 };
 

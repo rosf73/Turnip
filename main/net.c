@@ -10,24 +10,10 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/task.h"
 #include "freertos/timers.h"
+#include "known_wifi.h"
 #include "nvs_flash.h"
-
-#if __has_include("wifi_secrets.h")
-#include "wifi_secrets.h"
-#else
-#include "wifi_secrets.example.h"
-#endif
-
-// Older copies of wifi_secrets.h do not have these.
-#ifndef AWAY_SSID
-#define AWAY_SSID ""
-#define AWAY_PASSWORD ""
-#endif
-#ifndef SUB_SSID_1
-#define SUB_SSID_1 ""
-#define SUB_PASSWORD_1 ""
-#endif
 
 #define HAS_ADDRESS BIT0
 #define NEXT_MS 100    // before trying the next network
@@ -38,41 +24,31 @@ static EventGroupHandle_t s_events;
 static TimerHandle_t s_retry;
 static esp_netif_t *s_netif;
 
-static const struct {
-    const char *place, *name, *password;
-} s_networks[] = {
-    [NET_HOME] = {"home", WIFI_SSID, WIFI_PASSWORD},
-    [NET_SUB] = {"other", SUB_SSID_1, SUB_PASSWORD_1},
-    [NET_HOTSPOT] = {"hotspot", AWAY_SSID, AWAY_PASSWORD},
-};
-#define NETWORKS ((int)(sizeof(s_networks) / sizeof(s_networks[0])))
 static atomic_int s_network;  // the one in use
+static atomic_int s_place;    // where that is
+static atomic_bool s_paused;
 static atomic_uint s_session;
 
-// Returns the next network that has a name, which may be the same one again, or
-// -1 if none has.
-static int next_network(int network) {
-    for (int i = 1; i <= NETWORKS; i++) {
-        int next = (network + i) % NETWORKS;
-        if (strlen(s_networks[next].name) > 0) return next;
-    }
-    return -1;
+static const char *place_name(void) {
+    int place = atomic_load(&s_place);
+    return place == NET_HOME ? "home" : place == NET_HOTSPOT ? "hotspot" : "other";
 }
 
 static esp_err_t choose(int network) {
     wifi_config_t config = {0};
-    strncpy((char *)config.sta.ssid, s_networks[network].name, sizeof(config.sta.ssid));
-    strncpy((char *)config.sta.password, s_networks[network].password,
+    strncpy((char *)config.sta.ssid, known_wifi(network)->name, sizeof(config.sta.ssid));
+    strncpy((char *)config.sta.password, known_wifi(network)->password,
             sizeof(config.sta.password));
     atomic_store(&s_network, network);
+    atomic_store(&s_place, known_wifi(network)->place);
     return esp_wifi_set_config(WIFI_IF_STA, &config);
 }
 
 static void retry(TimerHandle_t timer) {
-    esp_wifi_connect();
+    if (!atomic_load(&s_paused)) esp_wifi_connect();
 }
 
-// Lists what the robot can see, to compare with the name in wifi_secrets.h.
+// Lists what the robot can see, to compare with the names in wifi_secrets.h.
 static void show_networks(void) {
     static wifi_ap_record_t found[20];
     uint16_t count = sizeof(found) / sizeof(found[0]);
@@ -84,16 +60,21 @@ static void show_networks(void) {
     }
 }
 
+static void on_connected(void) {
+    atomic_fetch_add(&s_session, 1);
+    xEventGroupSetBits(s_events, HAS_ADDRESS);
+}
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
+    if (atomic_load(&s_paused) || known_wifi_count() == 0) return;
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const wifi_event_sta_disconnected_t *event = data;
         bool was_up = xEventGroupClearBits(s_events, HAS_ADDRESS) & HAS_ADDRESS;
-        int network = atomic_load(&s_network), next = next_network(network);
+        int network = atomic_load(&s_network), next = (network + 1) % known_wifi_count();
         // 201: name not found, 15 or 202: wrong password
-        ESP_LOGW(TAG, "no %s Wi-Fi (reason %d), trying again", s_networks[network].place,
-                 event->reason);
+        ESP_LOGW(TAG, "no %s Wi-Fi (reason %d), trying again", place_name(), event->reason);
         // After a lost connection the same one gets another chance first.
         if (!was_up && next != network) ESP_ERROR_CHECK_WITHOUT_ABORT(choose(next));
         int wait_ms = !was_up && next > network ? NEXT_MS : RETRY_MS;
@@ -109,19 +90,13 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
         xTimerStart(s_retry, 0);
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *event = data;
-        ESP_LOGI(TAG, "connected to the %s Wi-Fi, address " IPSTR, s_networks[net_place()].place,
+        ESP_LOGI(TAG, "connected to the %s Wi-Fi, address " IPSTR, place_name(),
                  IP2STR(&event->ip_info.ip));
-        atomic_fetch_add(&s_session, 1);
-        xEventGroupSetBits(s_events, HAS_ADDRESS);
+        on_connected();
     }
 }
 
-bool net_start(void) {
-    int first = next_network(NETWORKS - 1);
-    if (first < 0) {
-        ESP_LOGW(TAG, "no Wi-Fi name in main/wifi_secrets.h - staying offline");
-        return false;
-    }
+void net_start(void) {
     s_events = xEventGroupCreate();
     s_retry = xTimerCreate("wifi retry", pdMS_TO_TICKS(RETRY_MS), pdFALSE, NULL, retry);
     ESP_ERROR_CHECK(s_events && s_retry ? ESP_OK : ESP_ERR_NO_MEM);
@@ -133,6 +108,8 @@ bool net_start(void) {
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+    known_wifi_load();
+    if (known_wifi_count() == 0) ESP_LOGW(TAG, "no known Wi-Fi - staying offline");
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     s_netif = esp_netif_create_default_wifi_sta();
@@ -142,12 +119,52 @@ bool net_start(void) {
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL));
 
-    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));  // keep the password out of NVS
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));  // known_wifi.c keeps the passwords
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(choose(first));
+    if (known_wifi_count() > 0) ESP_ERROR_CHECK(choose(0));
     ESP_ERROR_CHECK(esp_wifi_start());
     ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));  // saving power delays messages
-    return true;
+}
+
+void net_pause(void) {
+    atomic_store(&s_paused, true);
+    xEventGroupClearBits(s_events, HAS_ADDRESS);
+    xTimerStop(s_retry, portMAX_DELAY);
+    esp_wifi_scan_stop();
+    esp_wifi_disconnect();
+    // Bluetooth uses the same antenna and needs the pauses that this leaves.
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_ps(WIFI_PS_MIN_MODEM));
+}
+
+bool net_paused(void) {
+    return atomic_load(&s_paused);
+}
+
+void net_resume(const char *name, const char *password) {
+    int network = name ? known_wifi_add(name, password) : 0;
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+    ESP_ERROR_CHECK_WITHOUT_ABORT(esp_wifi_set_ps(WIFI_PS_NONE));
+    wifi_ap_record_t now;
+    esp_netif_ip_info_t info;
+    bool up = name && esp_wifi_sta_get_ap_info(&now) == ESP_OK && !strcmp((char *)now.ssid, name) &&
+              esp_netif_get_ip_info(s_netif, &info) == ESP_OK && info.ip.addr != 0;
+    if (up) {
+        atomic_store(&s_network, network);
+        atomic_store(&s_place, known_wifi(network)->place);
+        atomic_store(&s_paused, false);
+        // From here on on_event() notices if it is lost; not before.
+        if (esp_wifi_sta_get_ap_info(&now) == ESP_OK) {
+            ESP_LOGI(TAG, "staying on the new %s Wi-Fi", place_name());
+            on_connected();
+            return;
+        }
+    }
+    esp_wifi_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(100));  // on_event() must not take this for a failure
+    atomic_store(&s_paused, false);
+    if (known_wifi_count() == 0) return;
+    ESP_ERROR_CHECK_WITHOUT_ABORT(choose(network));
+    xTimerChangePeriod(s_retry, pdMS_TO_TICKS(NEXT_MS), portMAX_DELAY);
 }
 
 void net_wait(void) {
@@ -155,7 +172,7 @@ void net_wait(void) {
 }
 
 net_place_t net_place(void) {
-    return atomic_load(&s_network);
+    return atomic_load(&s_place);
 }
 
 uint32_t net_session(void) {

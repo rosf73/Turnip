@@ -17,6 +17,8 @@
 - `main/mic.c`: 마이크 입력. 사람의 말을 PC의 STT로 전달한다. 로봇이 소리에 직접 반응하는 것은 `wake.c`뿐이다. `talk.c`만 쓴다
 - `main/wake.c`: 잠든 동안 가까이에서 크게 부르는 소리를 알아낸다 (PC 없이도 동작)
 - `main/net.c`: Wi-Fi 연결. 집 Wi-Fi가 없으면 다른 Wi-Fi(회사 등), 휴대폰 핫스팟 순서로 연결한다
+- `main/known_wifi.c`: 아는 Wi-Fi 목록. `wifi_secrets.h`에 적은 것과 휴대폰으로 등록한 것(보드에 저장)을 합친다
+- `main/wifi_setup.c`: Wi-Fi 등록 도구. 휴대폰 앱이 블루투스로 보낸 이름과 비밀번호를 받는다. 이름과 비밀번호는 로그에도 출력하지 않는다
 - `main/tailnet.c`: 집 밖에서 Tailscale로 집 PC에 가는 길. 집에서는 켜지 않는다
 - `main/wifi_secrets.h`: Wi-Fi 이름과 비밀번호. 커밋하지 않고, 내용을 읽거나 출력하지 않는다
 - `main/link.c`: PC 찾기, 연결 유지, 메시지 주고받기 (메시지 형식은 `pc/server.py`에 있다)
@@ -41,7 +43,9 @@
 - `pc/memory.py`: 로봇과 나눈 대화를 저장하고, 일기와 친구에 대한 사실로 정리해 다음 대화에 꺼내 준다
 - `pc/knowledge/turnip/`: 턴입에 대한 사실(캐릭터 설정, 몸과 부품, 사용법). 나머지 `pc/knowledge/`는 커밋하지 않는다
 - `pc/.venv`, `pc/models`, `pc/ollama`: 내려받은 패키지, 모델, 실행 파일. 커밋하지 않는다
-- `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB)
+- `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB). 시험 앱도 함께 쓴다
+- `main/sdkconfig.defaults`: 턴입에만 쓰는 설정 (블루투스, 프로그램 구역). 고치면 `sdkconfig`를 지우고 다시 빌드해야 적용된다
+- `partitions.csv`: 플래시 구역 나누기 (프로그램 4MB). `nvs`의 위치를 바꾸면 음량, 등록한 Wi-Fi, Tailscale 등록이 지워진다
 - `docs/power-wiring-map.md`: 현재 배선 상태
 - `docs/soldering-checklist.md`: 전원부와 부품 납땜 순서, 단계마다 확인할 것
 - `docs/parts-order.md`: 부품 주문 현황

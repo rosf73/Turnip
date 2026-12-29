@@ -231,7 +231,7 @@ static void link_task(void *arg) {
             xSemaphoreGive(s_send_lock);
             ESP_LOGW(TAG, "lost the PC");
             voice_stop();
-            voice_farewell_play();
+            if (!net_paused()) voice_farewell_play();  // not lost, only registering a Wi-Fi
         }
         vTaskDelay(pdMS_TO_TICKS(RETRY_MS));
     }
