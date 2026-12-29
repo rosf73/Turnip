@@ -70,6 +70,8 @@ FIRST_WAIT = 8    # seconds to wait for someone to start speaking
 FOLLOW_WAIT = 5   # the same, after an answer
 END_SILENCE = 1.2  # seconds of silence that end what someone says; people pause up to 0.9
 MAX_TURN = 30     # seconds from starting to listen until Turnip answers what it has heard
+CALL_SILENCE = 0.5  # the same while waiting for the name, which is said in one go
+LISTEN_SHOWN = 0.6  # seconds, at least, for which the face shows that Turnip listens
 CHECK_CALL = 15   # seconds of talk after which to look for the name without waiting for its end
 CALL_OVERLAP = 2  # seconds of it looked at again, as the name may be cut in two
 CHECK_EVERY = 0.2
@@ -94,6 +96,7 @@ MAYBE_NAME = re.compile(rf"(?:^|[.,!?~]\s*){LIKE_NAME}|(?:^|\s){LIKE_NAME}\w{{0,
 CALLS = "일어나, 턴입. 턴입, 뭐 해? 안녕, 턴입."
 # Words that may come before the name without a pause.
 BEFORE_NAME = r"(?:야|어이|이봐|헤이|저기|자|안녕|일어나|뭐\s?해)"
+ONLY_NAME = re.compile(r"\W*(?:(?:턴입|야|어이|이봐|헤이|저기|자)(?:\W+|$))+")
 CALL = re.compile(rf"^(?P<before>(?:{BEFORE_NAME}\s+)*){NAME}(?=\s|$)|(?<=\s){NAME}$")
 
 # Said when quick tool mode starts and ends.
@@ -367,6 +370,7 @@ class Ear:
     def __init__(self, robot):
         self.robot = robot
         self.min_loudness = 0  # of speech that counts
+        self.end_silence = END_SILENCE
         self.forget()
 
     def forget(self):
@@ -391,7 +395,12 @@ class Ear:
     @property
     def finished(self):
         """Whether someone has spoken and then stopped."""
-        return self.start is not None and self.length - self.end > END_SILENCE
+        return self.start is not None and self.length - self.end > self.end_silence
+
+    @property
+    def behind(self):
+        """Whether there is more to hear without waiting for it."""
+        return self.robot.sound.qsize() * LOUD_BLOCK >= CHECK_EVERY * RATE
 
     @property
     def loudness(self):
@@ -430,9 +439,8 @@ class Ear:
         said = self.sound[start:round((self.end + PADDING) * RATE)]
         return said / max(np.abs(said).max(), 1e-4) * 0.7
 
-    def drop_speech(self):
-        """Forget what was said, but not what came after it."""
-        overlap = 0 if self.finished else CALL_OVERLAP
+    def drop_speech(self, overlap=0):
+        """Forget what was said, except its last seconds (overlap) and what came after it."""
         self._keep(max(0, self.length - self.end - PADDING) + overlap)
 
 
@@ -538,11 +546,14 @@ def wait_for_call(robot, ear, whisper):
         return not robot.alive or robot.interrupted.is_set() or robot.talk.is_set()
 
     ear.min_loudness = 0  # hear the name from afar, too
+    ear.end_silence = CALL_SILENCE
     ear.forget()
     robot.show(b"w")
     while not stopped():
         ear.hear()
-        if not ear.finished and ear.spoken < CHECK_CALL:
+        # A check takes longer than many a sentence, so the next one covers all that
+        # was said meanwhile, or it would fall behind while people talk.
+        if ear.spoken < CHECK_CALL and (ear.behind or not ear.finished):
             continue
         check = CallCheck(whisper, ear.speech(), stopped)
         while check.is_alive() and not stopped():
@@ -551,7 +562,7 @@ def wait_for_call(robot, ear, whisper):
             raise check.error
         if check.text:
             return check.text
-        ear.drop_speech()
+        ear.drop_speech(0 if ear.finished else CALL_OVERLAP)
     return None
 
 
@@ -585,6 +596,11 @@ class Answer(threading.Thread):
         if self._cancelled:
             self.speaker.drop()
         return self._cancelled
+
+    def show_thinking(self):
+        with self._lock:  # or it might come after the face that speaks
+            if not self.begun:
+                self.robot.show(b"t")
 
     def _begin(self):
         with self._lock:
@@ -661,16 +677,23 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
     turnip.tools = {tool.name: tool for tool in tools_for(robot)}
     robot.to_open = robot.volume_step = None
     ear.min_loudness = MIN_LOUDNESS
+    ear.end_silence = END_SILENCE
     wait = FIRST_WAIT
     answer = None
     begun = time.monotonic()  # to listen
     until = begun + MAX_TURN
+    robot.show(b"l")
     if text is None:
         ear.forget()
-        robot.show(b"l")
-    elif not ear.finished:
-        text = None  # there is more to come
-        robot.show(b"l")
+    elif ONLY_NAME.fullmatch(text):
+        ear.drop_speech()  # what comes next matters, and may have begun already
+        text = None
+    else:
+        said_until = ear.end
+        while ear.behind:
+            ear.hear()
+        if not ear.finished or ear.end > said_until + END_SILENCE / 2:
+            text = None  # there is more to it
     while robot.alive and not robot.interrupted.is_set():
         if robot.talk.is_set():
             robot.talk.clear()
@@ -686,9 +709,10 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
                           f"기준 {MIN_LOUDNESS})", flush=True)
                 break
             continue
-        robot.show(b"t")
         answer = Answer(robot, whisper, turnip, speaker, ear, text, before=answer)
         text = None
+        answer.join(max(0, begun + LISTEN_SHOWN - time.monotonic()))
+        answer.show_thinking()
         if goes_on(robot, ear, answer, until):
             robot.show(b"l")
             continue
