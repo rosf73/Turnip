@@ -14,6 +14,7 @@
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "net.h"
+#include "tailnet.h"
 #include "voice.h"
 
 #if __has_include("wifi_secrets.h")
@@ -30,9 +31,10 @@
 #define ALIVE_EVERY_MS 1000
 #define RETRY_MS 2000
 #define CONNECT_TIMEOUT_S 3
+#define MAX_DEVICES 16
 // How much of a sound must have arrived before it starts.
 #define HOME_AHEAD_MS 100
-#define AWAY_AHEAD_MS 500  // mobile networks pause now and then
+#define AWAY_AHEAD_MS 800  // mobile networks pause now and then
 
 static const char *TAG = "link";
 static SemaphoreHandle_t s_send_lock;  // guards s_socket and s_out
@@ -73,14 +75,9 @@ static bool send_message(char type, const void *data, size_t length) {
     return ok;
 }
 
-// Asks everyone on the home network who Turnip's brain is. Away from home the
-// phone stands in for it.
+// Asks everyone on the home network who Turnip's brain is.
 static bool find_server(struct sockaddr_in *out) {
     *out = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(PORT)};
-    if (net_away()) {
-        out->sin_addr.s_addr = net_gateway();
-        return out->sin_addr.s_addr != 0;
-    }
     if (strlen(SERVER_ADDRESS) > 0) {
         return inet_aton(SERVER_ADDRESS, &out->sin_addr) != 0;
     }
@@ -128,6 +125,31 @@ static int open_connection(const struct sockaddr_in *server) {
     set_timeout(sock, SO_RCVTIMEO, 200);
     set_timeout(sock, SO_SNDTIMEO, 2000);
     return sock;
+}
+
+// Returns a connection that may be to the PC, or -1.
+static int find_way(struct sockaddr_in *server) {
+    if (net_place() == NET_HOME) {
+        return find_server(server) ? open_connection(server) : -1;
+    }
+    *server = (struct sockaddr_in){.sin_family = AF_INET, .sin_port = htons(PORT)};
+    if (net_place() == NET_HOTSPOT) {
+        // The phone may pass everything on by itself. It then also makes up for
+        // what the mobile network loses, better than this chip can.
+        server->sin_addr.s_addr = net_gateway();
+        int sock = server->sin_addr.s_addr ? open_connection(server) : -1;
+        if (sock >= 0) return sock;
+    }
+    tailnet_use();
+    uint32_t devices[MAX_DEVICES];
+    size_t count = tailnet_devices(devices, MAX_DEVICES);
+    for (size_t i = 0; i < count; i++) {
+        // Only the PC answers on this port.
+        server->sin_addr.s_addr = devices[i];
+        int sock = open_connection(server);
+        if (sock >= 0) return sock;
+    }
+    return -1;
 }
 
 static void on_message(char type, const uint8_t *data, size_t length) {
@@ -187,14 +209,14 @@ static void link_task(void *arg) {
     while (1) {
         net_wait();
         struct sockaddr_in server;
-        int sock = find_server(&server) ? open_connection(&server) : -1;
+        int sock = find_way(&server);
         if (sock >= 0) {
             xSemaphoreTake(s_send_lock, portMAX_DELAY);
             s_socket = sock;
             xSemaphoreGive(s_send_lock);
             ESP_LOGI(TAG, "connected to the PC at %s", inet_ntoa(server.sin_addr));
 
-            voice_set_ahead(net_away() ? AWAY_AHEAD_MS : HOME_AHEAD_MS);
+            voice_set_ahead(net_place() == NET_HOME ? HOME_AHEAD_MS : AWAY_AHEAD_MS);
             voice_farewell_clear();  // the PC sends it anew
             receive(sock);
 
@@ -216,7 +238,7 @@ void link_start(void) {
     s_send_lock = xSemaphoreCreateMutex();
     s_tools = xQueueCreate(1, sizeof(link_tools_t));
     ESP_ERROR_CHECK(s_send_lock && s_tools ? ESP_OK : ESP_ERR_NO_MEM);
-    xTaskCreate(link_task, "link", 4096, NULL, 5, NULL);
+    xTaskCreate(link_task, "link", 6144, NULL, 5, NULL);
 }
 
 bool link_connected(void) {

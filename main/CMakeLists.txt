@@ -11,6 +11,7 @@ idf_component_register(
         "offline.c"
         "remote.c"
         "remote_actions.c"
+        "tailnet.c"
         "talk.c"
         "tools.c"
         "voice.c"

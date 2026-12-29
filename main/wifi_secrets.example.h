@@ -5,8 +5,15 @@
 #define WIFI_SSID ""
 #define WIFI_PASSWORD ""
 
-// The hotspot of a phone, for when Turnip is not at home. The phone passes
-// everything on to the PC; see "외부 연결" in docs/parts-and-roadmap.md.
+// Used when the Wi-Fi at home is not there, in this order. Leave a name empty to
+// skip it. From there Turnip reaches the PC through Tailscale; see "외부 연결" in
+// docs/parts-and-roadmap.md.
+
+// Another Wi-Fi with a name and a password, such as at work
+#define SUB_SSID_1 ""
+#define SUB_PASSWORD_1 ""
+
+// The hotspot of a phone
 #define AWAY_SSID ""
 #define AWAY_PASSWORD ""
 

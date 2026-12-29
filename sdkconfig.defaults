@@ -7,3 +7,21 @@ CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
 # Wi-Fi needs more room than the default 1 MB
 CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+
+# Tailscale (main/tailnet.c). Tokyo is the nearest relay; the default is in the USA
+CONFIG_ML_DERP_REGION=7
+CONFIG_ML_LOG_LEVEL_WARN=y
+# Internal memory is scarce: leave it to what cannot use the PSRAM
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_LWIP_MAX_SOCKETS=16
+# How much may be on its way at once. With the default of 5.7 KB a mobile
+# network, which takes 100 ms and more, could not even carry the voice.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+# Mobile networks lose pieces. By default one that is lost holds everything up
+# for 1.5 seconds before it is sent again.
+CONFIG_LWIP_TCP_TMR_INTERVAL=50
+CONFIG_LWIP_TCP_RTO_TIME=500
+CONFIG_LWIP_TCP_SACK_OUT=y

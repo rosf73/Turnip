@@ -16,7 +16,8 @@
 - `main/offline.c`: 대화하지 않을 때의 행동 (두리번거리기, 졸기, 깨기, 연결 없음 표시)
 - `main/mic.c`: 마이크 입력. 사람의 말을 PC의 STT로 전달한다. 로봇이 소리에 직접 반응하는 것은 `wake.c`뿐이다. `talk.c`만 쓴다
 - `main/wake.c`: 잠든 동안 가까이에서 크게 부르는 소리를 알아낸다 (PC 없이도 동작)
-- `main/net.c`: Wi-Fi 연결. 집 Wi-Fi가 없으면 휴대폰 핫스팟에 연결한다
+- `main/net.c`: Wi-Fi 연결. 집 Wi-Fi가 없으면 다른 Wi-Fi(회사 등), 휴대폰 핫스팟 순서로 연결한다
+- `main/tailnet.c`: 집 밖에서 Tailscale로 집 PC에 가는 길. 집에서는 켜지 않는다
 - `main/wifi_secrets.h`: Wi-Fi 이름과 비밀번호. 커밋하지 않고, 내용을 읽거나 출력하지 않는다
 - `main/link.c`: PC 찾기, 연결 유지, 메시지 주고받기 (메시지 형식은 `pc/server.py`에 있다)
 - `main/talk.c`: 마이크를 켜고 끄며, PC가 원할 때(이름을 기다릴 때, 들을 때, 생각할 때) 소리를 보내고, 대화 중 표정을 정한다

@@ -7,6 +7,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "board_pins.h"
 #include "driver/spi_master.h"
@@ -22,8 +23,15 @@
 // If colours look like a photo negative, flip this to 0.
 #define TURNIP_INVERT_COLOR 1
 
+// The picture is sent in strips of this many rows, through a small buffer in
+// internal memory. In one go the driver would copy all 115 KB of it there, which
+// leaves too little for Tailscale (tailnet.c).
+#define STRIP_ROWS 20
+#define STRIP_BYTES (LCD_W * STRIP_ROWS * sizeof(uint16_t))
+
 static esp_lcd_panel_handle_t s_panel;
 static uint16_t *s_fb;  // 240x240 RGB565 in PSRAM
+static uint16_t *s_strip;
 static SemaphoreHandle_t s_sent;
 
 static bool on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *event,
@@ -40,7 +48,7 @@ static void panel_init(void) {
         .miso_io_num = -1,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = LCD_W * LCD_H * sizeof(uint16_t),
+        .max_transfer_sz = STRIP_BYTES,
     };
     ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus_cfg, SPI_DMA_CH_AUTO));
 
@@ -77,8 +85,9 @@ static void panel_init(void) {
 esp_err_t display_init(void) {
     s_fb = heap_caps_malloc(LCD_W * LCD_H * sizeof(uint16_t),
                             MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_strip = heap_caps_malloc(STRIP_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     s_sent = xSemaphoreCreateBinary();
-    if (s_fb == NULL || s_sent == NULL) return ESP_ERR_NO_MEM;
+    if (s_fb == NULL || s_strip == NULL || s_sent == NULL) return ESP_ERR_NO_MEM;
 
     panel_init();
     return ESP_OK;
@@ -166,8 +175,10 @@ void display_draw_number(int cx, int cy, int number, int scale, uint16_t color) 
 }
 
 void display_flush(void) {
-    ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(s_panel, 0, 0, LCD_W, LCD_H, s_fb));
-    // It is sent in the background; drawing the next picture too soon would
-    // mix the two.
-    xSemaphoreTake(s_sent, portMAX_DELAY);
+    for (int y = 0; y < LCD_H; y += STRIP_ROWS) {
+        memcpy(s_strip, s_fb + y * LCD_W, STRIP_BYTES);
+        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(s_panel, 0, y, LCD_W, y + STRIP_ROWS, s_strip));
+        // It is sent in the background; the next strip must not overwrite it.
+        xSemaphoreTake(s_sent, portMAX_DELAY);
+    }
 }

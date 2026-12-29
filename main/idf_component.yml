@@ -1,3 +1,5 @@
 dependencies:
   espressif/led_strip: "^3.0.0"
   espressif/esp_lcd_gc9a01: "^2.0.0"
+  # Unofficial and still young: a new version needs a new test (tests/tailscale)
+  fugo101/microlink: "4.0.0"
