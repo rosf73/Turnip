@@ -21,3 +21,5 @@ __pycache__/
 
 # Wi-Fi name and password
 main/wifi_secrets.h
+# How the robot and the PC recognize each other
+main/link.key

@@ -18,7 +18,14 @@ Turnip is kept in pc/memory (see memory.py) and sent nowhere else.
 How the two talk (port 47800):
     The robot broadcasts "turnip?" over UDP and this PC replies "turnip!".
     The robot then opens a TCP connection. Every message on it is a type
-    (1 letter), a length (2 bytes, little endian) and that many bytes:
+    (1 letter), a length (2 bytes, little endian) and that many bytes.
+
+    First each shows that it has the same key, main/link.key, without telling it
+    (HMAC-SHA256), or anyone on the same Wi-Fi could pass for the other:
+        from the robot   H  16 random bytes
+        to the robot     H  16 random bytes and the HMAC of "pc" + both
+        from the robot   H  the HMAC of "robot" + both
+    Then:
         from the robot   T  the talk button was pressed
                          A  sound: 16-bit mono samples at 16 kHz
                          Q  quick tool mode started (1) or ended (0)
@@ -42,14 +49,18 @@ How the two talk (port 47800):
 
 import argparse
 import ctypes
+import hashlib
+import hmac
 import queue
 import random
 import re
+import secrets
 import socket
 import struct
 import sys
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -60,11 +71,14 @@ from memory import Memory
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 
 PORT = 47800
+KEY_FILE = Path(__file__).resolve().parent.parent / "main" / "link.key"
 RATE = 16000
 VOICE_RATE = 32000  # the same as in main/voice.h, where it says what is possible
 VOICE_PIECE = 1024  # bytes, the most that the robot takes at once
 VOICE_LATE = 5  # seconds after which the robot must have played a sound
 LOST_AFTER = 6  # seconds without a word from the robot
+GREETING_LIMIT = 5  # seconds for a new connection to show that it is the robot
+ERROR_REST = 1  # seconds after an error, so that a lasting one does not keep the PC busy
 
 FIRST_WAIT = 8    # seconds to wait for someone to start speaking
 FOLLOW_WAIT = 5   # the same, after an answer
@@ -177,6 +191,55 @@ class RobotSpeaker:
                 self._robot.send(kind, data)
 
 
+def link_key():
+    """Return the key that the robot has, too. Whichever is built or run first makes it."""
+    try:
+        with open(KEY_FILE, "xb") as file:
+            file.write(secrets.token_bytes(32))
+        print("로봇과 함께 쓸 새 키를 만들었습니다. .\\flash로 로봇에도 넣어야 연결됩니다.", flush=True)
+    except FileExistsError:
+        pass
+    key = KEY_FILE.read_bytes()
+    if len(key) != 32:
+        sys.exit(f"키가 잘못되었습니다. 지우고 다시 실행한 뒤 .\\flash 하세요: {KEY_FILE}")
+    return key
+
+
+def read_exactly(connection, count, until=None):
+    """Return that many bytes. until: when to give up, in time.monotonic()."""
+    data = b""
+    while len(data) < count:
+        if until is not None:
+            connection.settimeout(max(0.001, until - time.monotonic()))
+        part = connection.recv(count - len(data))
+        if not part:
+            raise ConnectionError
+        data += part
+    return data
+
+
+def is_robot(connection, key):
+    """Return whether the other side has the key, after showing it that this one does."""
+    until = time.monotonic() + GREETING_LIMIT
+
+    def hear(length):
+        if read_exactly(connection, 3, until) != struct.pack("<cH", b"H", length):
+            raise ConnectionError
+        return read_exactly(connection, length, until)
+
+    def proof(who):
+        return hmac.digest(key, who + both, hashlib.sha256)
+
+    try:
+        theirs, ours = hear(16), secrets.token_bytes(16)
+        both = theirs + ours
+        answer = ours + proof(b"pc")
+        connection.sendall(struct.pack("<cH", b"H", len(answer)) + answer)
+        return hmac.compare_digest(hear(32), proof(b"robot"))
+    except OSError:  # includes timeouts and closed connections
+        return False
+
+
 class Robot:
     """One connection to the robot."""
 
@@ -251,20 +314,11 @@ class Robot:
             pass
         self.connection.close()
 
-    def _read(self, count):
-        data = b""
-        while len(data) < count:
-            part = self.connection.recv(count - len(data))
-            if not part:
-                raise ConnectionError
-            data += part
-        return data
-
     def _receive(self):
         try:
             while self.alive:
-                kind, length = struct.unpack("<cH", self._read(3))
-                data = self._read(length)
+                kind, length = struct.unpack("<cH", read_exactly(self.connection, 3))
+                data = read_exactly(self.connection, length)
                 if kind == b"A":
                     self.sound.put(np.frombuffer(data[:length // 2 * 2], "<i2"))
                 elif kind == b"T":
@@ -293,10 +347,13 @@ class Robot:
 
 
 class Door:
-    """Lets the robot find this PC and connect. Only the newest robot counts."""
+    """Lets the robot find this PC and connect. Only its newest connection counts."""
 
-    def __init__(self, port=PORT):
+    def __init__(self, key, port=PORT):
         self.robot = None
+        self._key = key
+        self._refused = False
+        self._lock = threading.Lock()
         self._arrived = threading.Event()
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -320,6 +377,18 @@ class Door:
     def _let_in(self):
         while True:
             connection, _ = self._tcp.accept()
+            # In the background, so that a stranger who says nothing keeps nobody waiting.
+            threading.Thread(target=self._check, args=(connection,), daemon=True).start()
+
+    def _check(self, connection):
+        if not is_robot(connection, self._key):
+            connection.close()
+            if not self._refused:
+                self._refused = True
+                print("키가 다른 기기의 접속을 거절했습니다. 턴입이 연결되지 않으면 "
+                      ".\\flash로 펌웨어를 다시 올리세요.", flush=True)
+            return
+        with self._lock:
             if self.robot:
                 self.robot.close()
             self.robot = Robot(connection)
@@ -585,6 +654,7 @@ class Answer(threading.Thread):
         self.begun = False  # Turnip speaks, so it is too late to cancel
         self.error = None
         self._before = before
+        self._saved = None
         self._cancelled = False
         self._lock = threading.Lock()
         self.start()
@@ -616,6 +686,10 @@ class Answer(threading.Thread):
                 self._before = None
             self._answer()
         except Exception as error:
+            self.speaker.drop()
+            self.robot.to_open = self.robot.volume_step = None
+            if self._saved:  # or a question without an answer would stay in the talk
+                self.turnip.restore(self._saved)
             self.error = error
 
     def _answer(self):
@@ -626,7 +700,7 @@ class Answer(threading.Thread):
         heard = time.perf_counter()
         if self._cancelled or not self.text:
             return
-        saved = self.turnip.save()
+        self._saved = self.turnip.save()
         self.speaker.may_start = self._begin
         self.speaker.on_play = lambda: self.robot.show(b"s")
         self.speaker.start()
@@ -640,7 +714,7 @@ class Answer(threading.Thread):
             self.speaker.feed(piece)
         self.speaker.finish()
         if not self._begin():  # it may have been an answer without words
-            self.turnip.restore(saved)
+            self.turnip.restore(self._saved)
             self.robot.to_open = self.robot.volume_step = None
             return
         times = f"소리 크기 {self.loudness:.0f}, 받아쓰기 {heard - start:.1f}초"
@@ -746,6 +820,31 @@ def converse(robot, ear, whisper, turnip, speaker, text=None):
         robot.talk.clear()
 
 
+def talk_when_called(robot, ear, whisper, turnip, speaker, ollama):
+    """Wait for someone to call Turnip and talk with them.
+
+    An error ends only this conversation: nobody may be near to start this program again.
+    """
+    try:
+        text = wait_for_call(robot, ear, whisper)
+        if text or robot.talk.is_set():
+            robot.talk.clear()
+            converse(robot, ear, whisper, turnip, speaker, text)
+    except Exception as error:
+        # Only its kind: the rest might quote what was said.
+        print(f"문제가 생겨 대화를 멈췄습니다. 다시 부르면 됩니다. ({type(error).__name__})",
+              flush=True)
+        speaker.stop()
+        turnip.end_conversation()
+        robot.talk.clear()
+        robot.show(b"i")
+        try:
+            ollama.revive()
+        except (RuntimeError, OSError):
+            print("Ollama가 응답하지 않습니다. 계속 다시 시도합니다.", flush=True)
+        time.sleep(ERROR_REST)
+
+
 def stay_awake():
     """Keep Windows from going to sleep until this program ends. The screen may turn off."""
     ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
@@ -758,6 +857,7 @@ def main():
     parser.add_argument("-v", "--voice", default=tts.DEFAULT_VOICE, choices=tts.VOICES)
     args = parser.parse_args()
 
+    key = link_key()
     stay_awake()
     print("턴입의 두뇌를 준비합니다.", flush=True)
     whisper = stt.load_model("large-v3-turbo")
@@ -766,7 +866,7 @@ def main():
     notices = {True: make_notice(speaker, TOOLS_START), False: make_notice(speaker, TOOLS_END)}
     greeting = make_notice(speaker, SERVER_FOUND)
     farewell = for_robot(*make_notice(speaker, SERVER_LOST))
-    with chat.ollama_server():
+    with chat.OllamaServer() as ollama:
         chat.ensure_model(chat.DEFAULT_MODEL)
         chat.ensure_model(chat.SEARCH_MODEL)
         memory = Memory(chat.embed, chat.SEARCH_MODEL, chat.ask)
@@ -774,7 +874,7 @@ def main():
         turnip.warm_up()
         memory.end()  # catches up on what was left when the server was last closed
         try:
-            door = Door()
+            door = Door(key)
         except OSError as error:
             sys.exit(f"포트 {PORT}을 열지 못했습니다. 이미 실행 중인지 확인하세요. ({error})")
         print("로봇을 기다립니다. 끝내려면 Ctrl+C를 누르세요.", flush=True)
@@ -792,10 +892,7 @@ def main():
                 if not robot.friend_mode():
                     time.sleep(0.1)
                     continue
-                text = wait_for_call(robot, ear, whisper)
-                if text or robot.talk.is_set():
-                    robot.talk.clear()
-                    converse(robot, ear, whisper, turnip, speaker, text)
+                talk_when_called(robot, ear, whisper, turnip, speaker, ollama)
             print("로봇과 연결이 끊겼습니다. 다시 기다립니다.", flush=True)
 
 

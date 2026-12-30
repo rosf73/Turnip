@@ -98,6 +98,7 @@ void app_main(void) {
         last_idle = idle;
 
         talk_set_state(talk, idle == OFFLINE_ASLEEP);
+        if (!talk_active(talk) && !tools) net_look_for_home(now_ms);
         if (talk_active(talk)) pose = talk_pose(talk);
         if (tools) tools_update(now_ms);
         else face_update(&pose);

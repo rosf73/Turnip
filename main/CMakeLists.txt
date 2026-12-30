@@ -10,6 +10,7 @@ idf_component_register(
         "mic.c"
         "net.c"
         "offline.c"
+        "pair.c"
         "remote.c"
         "remote_actions.c"
         "tailnet.c"
@@ -21,6 +22,7 @@ idf_component_register(
         "wifi_setup.c"
     INCLUDE_DIRS "."
     EMBED_FILES
+        "link.key"
         "sounds/volume_down.ulaw"
         "sounds/volume_highest.ulaw"
         "sounds/volume_lowest.ulaw"

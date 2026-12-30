@@ -14,6 +14,7 @@
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
 #include "net.h"
+#include "pair.h"
 #include "tailnet.h"
 #include "voice.h"
 #include "volume.h"
@@ -101,6 +102,7 @@ static bool find_server(struct sockaddr_in *out) {
     return true;
 }
 
+// Returns a connection to our PC, or -1.
 static int open_connection(const struct sockaddr_in *server) {
     int sock = socket(AF_INET, SOCK_STREAM, 0);
     if (sock < 0) return -1;
@@ -125,10 +127,14 @@ static int open_connection(const struct sockaddr_in *server) {
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
     set_timeout(sock, SO_RCVTIMEO, 200);
     set_timeout(sock, SO_SNDTIMEO, 2000);
+    if (!pair_check(sock)) {
+        close(sock);
+        return -1;
+    }
     return sock;
 }
 
-// Returns a connection that may be to the PC, or -1.
+// The same, wherever the PC is.
 static int find_way(struct sockaddr_in *server) {
     if (net_may_be_home()) {
         int sock = find_server(server) ? open_connection(server) : -1;
@@ -140,7 +146,6 @@ static int find_way(struct sockaddr_in *server) {
     uint32_t devices[MAX_DEVICES];
     size_t count = tailnet_devices(devices, MAX_DEVICES);
     for (size_t i = 0; i < count; i++) {
-        // Only the PC answers on this port.
         server->sin_addr.s_addr = devices[i];
         int sock = open_connection(server);
         if (sock >= 0) return sock;
@@ -156,7 +161,7 @@ static void on_message(char type, const uint8_t *data, size_t length) {
                              : data[0] == 's' ? LINK_SPEAK
                                               : LINK_IDLE;
         atomic_store(&s_state, state);
-        atomic_store(&s_connected, true);  // its first message shows it is our PC
+        atomic_store(&s_connected, true);
     } else if (type == 'V') {
         voice_write(data, length / sizeof(int16_t));
     } else if (type == 'E' && length == 1) {
@@ -194,7 +199,7 @@ static void receive(int sock) {
         have += n;
         while (have >= HEADER) {
             size_t length = in[1] | in[2] << 8;
-            if (length > MAX_RECEIVE) return;  // not our PC
+            if (length > MAX_RECEIVE) return;  // out of step
             if (have < HEADER + length) break;
             on_message((char)in[0], in + HEADER, length);
             have -= HEADER + length;
@@ -216,6 +221,7 @@ static void link_task(void *arg) {
 
             voice_set_ahead(net_at_home() ? HOME_AHEAD_MS : AWAY_AHEAD_MS);
             voice_farewell_clear();  // the PC sends it anew
+            net_take_moved();        // an earlier move does not matter any more
             receive(sock);
 
             atomic_store(&s_connected, false);
@@ -226,7 +232,9 @@ static void link_task(void *arg) {
             xSemaphoreGive(s_send_lock);
             ESP_LOGW(TAG, "lost the PC");
             voice_stop();
-            if (!net_paused()) voice_farewell_play();  // not lost, only registering a Wi-Fi
+            // Not when it is only registering a Wi-Fi or going to the one at home.
+            bool moved = net_take_moved();
+            if (!net_paused() && !moved) voice_farewell_play();
         }
         vTaskDelay(pdMS_TO_TICKS(RETRY_MS));
     }

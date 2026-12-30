@@ -16,12 +16,14 @@
 - `main/offline.c`: 대화하지 않을 때의 행동 (두리번거리기, 졸기, 깨기, 연결 없음 표시)
 - `main/mic.c`: 마이크 입력. 사람의 말을 PC의 STT로 전달한다. 로봇이 소리에 직접 반응하는 것은 `wake.c`뿐이다. `talk.c`만 쓴다
 - `main/wake.c`: 잠든 동안 가까이에서 크게 부르는 소리를 알아낸다 (PC 없이도 동작)
-- `main/net.c`: Wi-Fi 연결. 집 Wi-Fi가 없으면 등록한 다른 Wi-Fi(회사, 핫스팟 등)에 연결한다. PC를 찾은 Wi-Fi를 집으로 본다
+- `main/net.c`: Wi-Fi 연결. 집 Wi-Fi가 없으면 등록한 다른 Wi-Fi(회사, 핫스팟 등)에 연결한다. PC를 찾은 Wi-Fi를 집으로 보고, 다른 Wi-Fi를 쓰는 동안 5분마다 집이 잡히는지 찾아 돌아간다. Wi-Fi 이름은 로그에도 출력하지 않는다
 - `main/known_wifi.c`: 아는 Wi-Fi 목록. 휴대폰으로 등록한 것과 어느 것이 집인지를 보드에 저장한다
 - `main/wifi_setup.c`: Wi-Fi 등록 도구. 휴대폰 앱이 블루투스로 보낸 이름과 비밀번호를 받는다. 이름과 비밀번호는 로그에도 출력하지 않는다
 - `main/tailnet.c`: 집 밖에서 Tailscale로 집 PC에 가는 길. 집에서는 켜지 않는다
 - `main/wifi_secrets.h`: 없어도 된다. Wi-Fi를 프로그램에 직접 넣을 때만 쓴다. 커밋하지 않고, 내용을 읽거나 출력하지 않는다
 - `main/link.c`: PC 찾기, 연결 유지, 메시지 주고받기 (메시지 형식은 `pc/server.py`에 있다)
+- `main/pair.c`: 연결한 상대가 우리 PC인지 확인한다. 로봇과 PC가 같은 키를 갖고 있어야 연결된다
+- `main/link.key`: 그 키. 처음 빌드하거나 서버를 켤 때 저절로 생긴다. 커밋하지 않고, 내용을 읽거나 출력하지 않는다. 지우거나 PC를 바꾸면 펌웨어를 다시 올려야 한다
 - `main/talk.c`: 마이크를 켜고 끄며, PC가 원할 때(이름을 기다릴 때, 들을 때, 생각할 때) 소리를 보내고, 대화 중 표정을 정한다
 - `main/voice.c`: PC가 보낸 목소리를 스피커로 재생하고, 소리 크기로 입 모양을 정한다. 연결이 끊겼을 때 할 말도 미리 받아 둔다
 - `main/volume.c`: 음량 단계(0 ~ 10)를 바꾸고 저장하며, 바뀌었다고 로봇 혼자 말한다
@@ -47,6 +49,7 @@
 - `main/sdkconfig.defaults`: 턴입에만 쓰는 설정 (블루투스, 프로그램 구역). 고치면 `sdkconfig`를 지우고 다시 빌드해야 적용된다
 - `partitions.csv`: 플래시 구역 나누기 (프로그램 4MB). `nvs`의 위치를 바꾸면 음량, 등록한 Wi-Fi, Tailscale 등록이 지워진다
 - `docs/power-wiring-map.md`: 현재 배선 상태
+- `docs/soldering-layout.md`: 몸통 안의 납땜 배치 초안 (만능기판 구멍, 연결표, 암 핀헤더)
 - `docs/soldering-checklist.md`: 전원부와 부품 납땜 순서, 단계마다 확인할 것
 - `docs/parts-order.md`: 부품 주문 현황
 - `docs/parts-and-roadmap.md`: 부품 후보 비교와 작업 순서
@@ -62,6 +65,8 @@ idf.py set-target esp32s3
 idf.py build
 ```
 
+**USB를 꽂거나 플래시하기 전에 로봇의 전원 스위치를 끈다.** 배터리와 USB 전원이 동시에 들어가면 안 된다.
+
 이 PC에서는 `.\flash` 하나로 ESP-IDF 환경 준비, 빌드, 플래시(COM3)를 한 번에 한다. `.\flash monitor`는 로그까지 보여 주고, `.\flash -C tests/speaker`는 테스트 앱을 올린다.
 
 Wi-Fi는 휴대폰 앱으로 등록한다. (2.4GHz만 지원) 등록한 것이 없으면 오프라인 턴입으로 동작한다. 등록하는 방법과 밖에서 쓰는 방법은 `docs/parts-and-roadmap.md`의 "외부 연결"에 있다. 앱을 쓰지 않으려면 `main/wifi_secrets.example.h`를 `main/wifi_secrets.h`로 복사해 이름과 비밀번호를 적는다.
@@ -73,12 +78,19 @@ python -m venv pc/.venv
 pc/.venv/Scripts/python -m pip install -r pc/requirements.txt
 ```
 
+턴입의 서버는 이렇게 켠다. 끝내려면 Ctrl+C를 누른다.
+
+```bash
+pc/.venv/Scripts/python pc/server.py
+```
+
 Ollama는 [GitHub 릴리스](https://github.com/ollama/ollama/releases)의 `ollama-windows-amd64.zip`을 `pc/ollama`에 풀고, AMD GPU용 `ollama-windows-amd64-rocm.zip`을 같은 폴더에 덮어 푼다. (확인한 버전: v0.40.24) 모델은 스크립트가 처음 실행될 때 받는다.
 
 ## 하드웨어 주의 사항
 
 - GPIO35 ~ 37은 PSRAM이 사용하므로 쓰지 않는다.
 - GPIO0, 3, 45, 46은 부팅 동작에 영향을 주는 스트래핑 핀이므로 피한다.
+- 스위치를 켠 채로 ESP32의 USB를 꽂지 않는다. 배터리로 켤 때는 ESP32의 5V 핀에 아무것도 연결하지 않는다.
 - 핀 번호, 부품 모델, 극성을 임의로 가정하지 않는다. 문서에 없으면 사용자에게 묻는다.
 - 핀 배치를 바꾸면 `main/board_pins.h`와, 같은 핀을 쓰는 `tests/` 앱과, `docs/power-wiring-map.md`를 함께 고친다.
 

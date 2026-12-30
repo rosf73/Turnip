@@ -5,7 +5,8 @@
 //   DC  -> GPIO9, CS -> GPIO10, RST -> GPIO14
 //   Mic: SCK GPIO4, WS GPIO5, SD GPIO6, L/R -> GND
 //   Amplifier: LRC GPIO16, BCLK GPIO17, DIN GPIO18, GAIN and SD unconnected,
-//     Vin -> 5V pin (not 3V3) while it runs from USB
+//     Vin -> battery + after the switch (not 3V3). On a breadboard without the
+//     battery wire, the 5V pin while it runs from USB; never both
 //   Onboard RGB LED: GPIO48
 //   IR receiver: red (+) -> 3V3 (not 5V), black (-) -> GND, white (IN) -> GPIO15
 #pragma once

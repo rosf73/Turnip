@@ -27,5 +27,12 @@ bool net_may_be_home(void);
 // Call when the PC was found on this Wi-Fi.
 void net_found_home(void);
 
+// Call often while nobody talks with Turnip. On another Wi-Fi it looks now and then
+// whether the one at home is in range and goes there. Looking takes the Wi-Fi
+// about 2 seconds, in which little sound gets through.
+void net_look_for_home(int64_t now_ms);
+// Returns true once after such a move: the connection to the PC ended on purpose.
+bool net_take_moved(void);
+
 // Counts the connections so far, to notice a new one.
 uint32_t net_session(void);

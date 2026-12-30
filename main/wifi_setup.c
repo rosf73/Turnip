@@ -27,6 +27,7 @@
 #define ATTEMPTS 3        // to connect to the new network
 
 #define LIMIT_MS 300000   // for the whole registration
+#define TRY_MS 60000      // for the new network, which may never give an address
 #define WRONG_MS 2000     // how long a mistake is shown
 #define RESULT_MS 4000
 // The app asks every few seconds whether it worked.
@@ -123,8 +124,9 @@ static bool show(view_t view, int ms) {
 static bool serve(void) {
     int wrong_codes = 0;
     bool trying = false;
+    int64_t end_ms = atomic_load(&s_end_ms);
     atomic_store(&s_view, VIEW_CODE);
-    while (trying || now() < atomic_load(&s_end_ms)) {
+    while (now() < end_ms) {
         EventBits_t events = xEventGroupWaitBits(s_events, ALL_EVENTS, pdFALSE, pdFALSE,
                                                  pdMS_TO_TICKS(500));
         if (events & CONNECTED) return true;
@@ -141,18 +143,20 @@ static bool serve(void) {
         if (events & TRYING) {
             ESP_LOGI(TAG, "trying the new Wi-Fi");
             trying = true;
+            end_ms = now() + TRY_MS;
             atomic_store(&s_view, VIEW_TRYING);
         }
         if (events & NO_WIFI) {
             ESP_LOGW(TAG, "the new Wi-Fi does not work");
             trying = false;
+            end_ms = atomic_load(&s_end_ms);
             // Ready for another password; the app asks for one.
             network_prov_mgr_reset_wifi_sm_state_on_failure();
             if (show(VIEW_NO_WIFI, WRONG_MS)) return false;
             atomic_store(&s_view, VIEW_CODE);
         }
     }
-    show(VIEW_FAILED, RESULT_MS);
+    show(trying ? VIEW_NO_WIFI : VIEW_FAILED, RESULT_MS);
     return false;
 }
 

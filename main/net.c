@@ -18,16 +18,23 @@
 #define HAS_ADDRESS BIT0
 #define NEXT_MS 100    // before trying the next network
 #define RETRY_MS 3000  // before starting again with the first
+#define ADDRESS_MS 20000       // for the router to give an address
+#define LOOK_HOME_MS 300000    // between looks for the Wi-Fi at home
+#define HOME_DBM (-75)         // weaker, it would soon be lost again
 
 static const char *TAG = "net";
 static EventGroupHandle_t s_events;
 static TimerHandle_t s_retry;
+static TimerHandle_t s_no_address;
 static esp_netif_t *s_netif;
 
 static atomic_int s_network;  // the one in use
 static atomic_bool s_at_home;
 static atomic_bool s_new;     // just registered
 static atomic_bool s_paused;
+static atomic_bool s_looking;     // for the Wi-Fi at home
+static atomic_bool s_going_home;  // leaving this one for it
+static atomic_bool s_moved;       // see net_take_moved()
 static atomic_uint s_session;
 
 static const char *place_name(void) {
@@ -49,18 +56,51 @@ static esp_err_t choose(int network) {
 }
 
 static void retry(TimerHandle_t timer) {
-    if (!atomic_load(&s_paused)) esp_wifi_connect();
+    if (atomic_load(&s_paused)) return;
+    // Without an attempt no event would come to try again.
+    if (esp_wifi_connect() != ESP_OK) xTimerChangePeriod(timer, pdMS_TO_TICKS(RETRY_MS), 0);
 }
 
-// Lists what the robot can see, to compare with the registered names.
+static void give_up(TimerHandle_t timer) {
+    if (atomic_load(&s_paused) || xEventGroupGetBits(s_events) & HAS_ADDRESS) return;
+    ESP_LOGW(TAG, "the %s Wi-Fi gives no address", place_name());
+    esp_wifi_disconnect();  // on_event() goes on with the next one
+}
+
+static int find_known(const char *name) {
+    for (int i = 0; i < known_wifi_count(); i++) {
+        if (!strcmp(known_wifi(i)->name, name)) return i;
+    }
+    return -1;
+}
+
+// Tells which registered networks the robot can see, but not their names.
 static void show_networks(void) {
     static wifi_ap_record_t found[20];
     uint16_t count = sizeof(found) / sizeof(found[0]);
     if (esp_wifi_scan_get_ap_records(&count, found) != ESP_OK) return;
-    ESP_LOGI(TAG, "%d networks in range (2.4 GHz only):", count);
+    ESP_LOGI(TAG, "%d networks in range (2.4 GHz only)", count);
     for (int i = 0; i < count; i++) {
-        ESP_LOGI(TAG, "  \"%s\" channel %d, %d dBm", (const char *)found[i].ssid,
+        int known = find_known((const char *)found[i].ssid);
+        if (known < 0) continue;
+        ESP_LOGI(TAG, "  number %d of the registered ones: channel %d, %d dBm", known + 1,
                  found[i].primary, found[i].rssi);
+    }
+}
+
+// After a scan for the Wi-Fi at home.
+static void go_home(void) {
+    wifi_ap_record_t home;
+    uint16_t count = 1;
+    if (esp_wifi_scan_get_ap_records(&count, &home) != ESP_OK || count == 0) return;
+    if (home.rssi < HOME_DBM || net_at_home()) return;
+    if (!(xEventGroupGetBits(s_events) & HAS_ADDRESS)) return;  // on_event() is looking already
+    ESP_LOGI(TAG, "home is in range (%d dBm), going there", home.rssi);
+    atomic_store(&s_moved, true);
+    atomic_store(&s_going_home, true);
+    if (esp_wifi_disconnect() != ESP_OK) {
+        atomic_store(&s_going_home, false);
+        atomic_store(&s_moved, false);
     }
 }
 
@@ -79,12 +119,18 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
         int network = atomic_load(&s_network), next = (network + 1) % known_wifi_count();
         // 201: name not found, 15 or 202: wrong password
         ESP_LOGW(TAG, "no %s Wi-Fi (reason %d), trying again", place_name(), event->reason);
-        // After a lost connection the same one gets another chance first.
-        if (!was_up && next != network) {
+        xTimerStop(s_no_address, 0);
+        atomic_store(&s_looking, false);
+        int home = atomic_exchange(&s_going_home, false) ? find_known(known_wifi_home()) : -1;
+        int wait_ms = !was_up && next > network ? NEXT_MS : RETRY_MS;
+        if (home >= 0) {
+            ESP_ERROR_CHECK_WITHOUT_ABORT(choose(home));
+            wait_ms = NEXT_MS;
+        } else if (!was_up && next != network) {
+            // After a lost connection the same one gets another chance first.
             atomic_store(&s_new, false);
             ESP_ERROR_CHECK_WITHOUT_ABORT(choose(next));
         }
-        int wait_ms = !was_up && next > network ? NEXT_MS : RETRY_MS;
         xTimerChangePeriod(s_retry, pdMS_TO_TICKS(wait_ms), 0);  // also starts it
         static bool s_shown;
         if (event->reason == WIFI_REASON_NO_AP_FOUND && !s_shown) {
@@ -93,10 +139,17 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
             if (esp_wifi_scan_start(NULL, false) == ESP_OK) xTimerStop(s_retry, 0);
         }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
-        show_networks();
-        xTimerStart(s_retry, 0);
+        if (atomic_exchange(&s_looking, false)) {
+            go_home();
+        } else {
+            show_networks();
+            xTimerStart(s_retry, 0);
+        }
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        xTimerReset(s_no_address, 0);  // also starts it
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         const ip_event_got_ip_t *event = data;
+        xTimerStop(s_no_address, 0);
         ESP_LOGI(TAG, "connected to the %s Wi-Fi, address " IPSTR, place_name(),
                  IP2STR(&event->ip_info.ip));
         on_connected();
@@ -106,7 +159,9 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
 void net_start(void) {
     s_events = xEventGroupCreate();
     s_retry = xTimerCreate("wifi retry", pdMS_TO_TICKS(RETRY_MS), pdFALSE, NULL, retry);
-    ESP_ERROR_CHECK(s_events && s_retry ? ESP_OK : ESP_ERR_NO_MEM);
+    s_no_address = xTimerCreate("wifi address", pdMS_TO_TICKS(ADDRESS_MS), pdFALSE, NULL, give_up);
+    ESP_ERROR_CHECK(s_events && s_retry && s_no_address ? ESP_OK : ESP_ERR_NO_MEM);
+    esp_log_level_set("wifi", ESP_LOG_WARN);  // it would log the name of the network
 
     // The Wi-Fi driver keeps its calibration in flash.
     esp_err_t err = nvs_flash_init();
@@ -137,6 +192,9 @@ void net_pause(void) {
     atomic_store(&s_paused, true);
     xEventGroupClearBits(s_events, HAS_ADDRESS);
     xTimerStop(s_retry, portMAX_DELAY);
+    xTimerStop(s_no_address, portMAX_DELAY);
+    atomic_store(&s_looking, false);
+    atomic_store(&s_going_home, false);
     esp_wifi_scan_stop();
     esp_wifi_disconnect();
     // Bluetooth uses the same antenna and needs the pauses that this leaves.
@@ -191,6 +249,25 @@ void net_found_home(void) {
     known_wifi_set_home(known_wifi(atomic_load(&s_network))->name);
     atomic_store(&s_at_home, true);
     ESP_LOGI(TAG, "this Wi-Fi is home");
+}
+
+void net_look_for_home(int64_t now_ms) {
+    static int64_t s_next_ms;
+    static uint32_t s_seen;  // the first look comes a while after connecting
+    bool is_new = net_session() != s_seen;
+    if (!is_new && now_ms < s_next_ms) return;
+    s_seen = net_session();
+    s_next_ms = now_ms + LOOK_HOME_MS;
+    if (is_new) return;
+    if (net_paused() || net_at_home() || known_wifi_home()[0] == '\0') return;
+    if (!(xEventGroupGetBits(s_events) & HAS_ADDRESS)) return;
+    wifi_scan_config_t scan = {.ssid = (uint8_t *)known_wifi_home()};
+    atomic_store(&s_looking, true);
+    if (esp_wifi_scan_start(&scan, false) != ESP_OK) atomic_store(&s_looking, false);
+}
+
+bool net_take_moved(void) {
+    return atomic_exchange(&s_moved, false);
 }
 
 uint32_t net_session(void) {

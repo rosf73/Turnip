@@ -13,7 +13,6 @@ the robot (server.py) go into its memory. The first run downloads the models (ab
 """
 
 import argparse
-import contextlib
 import json
 import os
 import re
@@ -61,38 +60,60 @@ def server_ready():
         return False
 
 
-@contextlib.contextmanager
-def ollama_server():
-    """Use the running server, or run our own until the block ends."""
-    if server_ready():
-        yield
-        return
-    exe = OLLAMA_DIR / "ollama.exe"
-    if not exe.exists():
-        sys.exit(f"Ollama가 없습니다: {exe}\nCLAUDE.md의 빌드 항목을 참고해 설치하세요.")
-    home = OLLAMA_DIR / "home"
-    home.mkdir(exist_ok=True)
-    env = os.environ | {
-        "OLLAMA_HOST": HOST,
-        "OLLAMA_MODELS": str(PC_DIR / "models" / "ollama"),
-        "OLLAMA_NO_CLOUD": "1",  # conversations must stay on this PC
-        "USERPROFILE": str(home),  # Ollama keeps its settings here, not in the user folder
-    }
-    with open(OLLAMA_DIR / "server.log", "w", encoding="utf-8") as log:
-        process = subprocess.Popen([str(exe), "serve"], env=env, stdout=log, stderr=log,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+class OllamaServer:
+    """Uses the running server, or runs our own until the block ends."""
+
+    def __init__(self):
+        self._process = None  # our own
+
+    def __enter__(self):
         try:
-            deadline = time.monotonic() + 30
+            self.revive()
+        except RuntimeError as error:
+            sys.exit(str(error))
+        return self
+
+    def __exit__(self, *_):
+        self._stop()
+
+    def revive(self):
+        """Start our own server unless one answers. Raises RuntimeError if that fails."""
+        if server_ready():
+            return
+        self._stop()
+        exe = OLLAMA_DIR / "ollama.exe"
+        if not exe.exists():
+            raise RuntimeError(f"Ollama가 없습니다: {exe}\n"
+                               "CLAUDE.md의 빌드 항목을 참고해 설치하세요.")
+        home = OLLAMA_DIR / "home"
+        home.mkdir(exist_ok=True)
+        env = os.environ | {
+            "OLLAMA_HOST": HOST,
+            "OLLAMA_MODELS": str(PC_DIR / "models" / "ollama"),
+            "OLLAMA_NO_CLOUD": "1",  # conversations must stay on this PC
+            "USERPROFILE": str(home),  # Ollama keeps its settings here, not in the user folder
+        }
+        with open(OLLAMA_DIR / "server.log", "w", encoding="utf-8") as log:
+            self._process = subprocess.Popen(
+                [str(exe), "serve"], env=env, stdout=log, stderr=log,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        deadline = time.monotonic() + 30
+        try:
             while not server_ready():
-                if process.poll() is not None or time.monotonic() > deadline:
-                    sys.exit(f"Ollama를 시작하지 못했습니다. 기록: {log.name}")
+                if self._process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError(f"Ollama를 시작하지 못했습니다. 기록: {log.name}")
                 time.sleep(0.2)
-            yield
-        finally:
+        except BaseException:  # Ctrl+C, too, must not leave it running
+            self._stop()
+            raise
+
+    def _stop(self):
+        if self._process:
             # Also ends the model runner that the server started.
-            subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            subprocess.run(["taskkill", "/PID", str(self._process.pid), "/T", "/F"],
                            capture_output=True)
-            process.wait()
+            self._process.wait()
+            self._process = None
 
 
 def ensure_model(model):
@@ -417,7 +438,7 @@ def main():
             sys.exit(f"없는 목소리입니다: {voice} (가능: {', '.join(tts.VOICES)})")
         speaker = tts.Speaker(voice)
 
-    with ollama_server():
+    with OllamaServer():
         ensure_model(args.model)
         ensure_model(SEARCH_MODEL)
         turnip = Turnip(args.model)
