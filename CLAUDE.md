@@ -48,7 +48,7 @@
 - `sdkconfig.defaults`: 보드 설정 (플래시 16MB, Octal PSRAM 8MB). 시험 앱도 함께 쓴다
 - `main/sdkconfig.defaults`: 턴입에만 쓰는 설정 (블루투스, 프로그램 구역). 고치면 `sdkconfig`를 지우고 다시 빌드해야 적용된다
 - `partitions.csv`: 플래시 구역 나누기 (프로그램 4MB). `nvs`의 위치를 바꾸면 음량, 등록한 Wi-Fi, Tailscale 등록이 지워진다
-- `docs/power-wiring-map.md`: 현재 배선 상태
+- `docs/power-wiring-map.html`: 배선 지도. 지금 배선과 만능기판의 구멍별 자리를 그린다. 브라우저로 연다
 - `docs/soldering-layout.md`: 몸통 안의 납땜 배치 초안 (만능기판 구멍, 연결표, 암 핀헤더)
 - `docs/soldering-checklist.md`: 전원부와 부품 납땜 순서, 단계마다 확인할 것
 - `docs/parts-order.md`: 부품 주문 현황
@@ -92,7 +92,7 @@ Ollama는 [GitHub 릴리스](https://github.com/ollama/ollama/releases)의 `olla
 - GPIO0, 3, 45, 46은 부팅 동작에 영향을 주는 스트래핑 핀이므로 피한다.
 - 스위치를 켠 채로 ESP32의 USB를 꽂지 않는다. 배터리로 켤 때는 ESP32의 5V 핀에 아무것도 연결하지 않는다.
 - 핀 번호, 부품 모델, 극성을 임의로 가정하지 않는다. 문서에 없으면 사용자에게 묻는다.
-- 핀 배치를 바꾸면 `main/board_pins.h`와, 같은 핀을 쓰는 `tests/` 앱과, `docs/power-wiring-map.md`를 함께 고친다.
+- 핀 배치를 바꾸면 `main/board_pins.h`와, 같은 핀을 쓰는 `tests/` 앱과, `docs/power-wiring-map.html`을 함께 고친다.
 
 ## 대화 데이터
 
@@ -105,5 +105,5 @@ Ollama는 [GitHub 릴리스](https://github.com/ollama/ollama/releases)의 `olla
 
 - 배선이나 부품, 표정이 바뀌면 `pc/knowledge/turnip/body.md`도 함께 고친다. 턴입이 이 내용으로 자기 몸을 설명한다.
 - 사용 방법(버튼, 모드, 도구, 대화 방식)이 바뀌거나 새로 생기면 `pc/knowledge/turnip/usage.md`에도 기록한다. 턴입이 자기 사용법을 모두 알고 있어야 한다.
-- `docs/power-wiring-map.md`에는 배치맵만 기록한다. 연결하지 않은 모듈은 "미연결"로 적고, 연결하면 실제 핀 번호로 바꾼다.
+- `docs/power-wiring-map.html`에는 배치맵만 기록한다. 연결하지 않은 모듈은 "미연결"로 적고, 연결하면 실제 핀 번호로 바꾼다. 그림과 표는 파일 안의 `NETS`와 `MODULES`에서 만들어지므로 그 두 곳만 고친다.
 - `docs/parts-order.md`의 구매결과는 파일 머리말에 적힌 표기 규칙을 따른다. 산 부품에는 "완료" 대신 제품 이름과 사양을 적고 "(필수)"를 뺀다.

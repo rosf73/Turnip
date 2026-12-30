@@ -1,8 +1,8 @@
 # Turnip 납땜 체크리스트
 
-로봇에 전원부를 만들고 부품을 납땜하는 순서다. 핀 배치는 [power-wiring-map.md](power-wiring-map.md)에, 부품은 [parts-order.md](parts-order.md)에 있다.
+로봇에 전원부를 만들고 부품을 납땜하는 순서다. 핀 배치는 [power-wiring-map.html](power-wiring-map.html)에, 부품은 [parts-order.md](parts-order.md)에 있다.
 
-> **2번(스위치에 선 붙이기)부터 7번까지는 아직 시작하지 않는다.** 3번의 기판 배치는 발 관절에 걸린다. 새 배치는 [soldering-layout.md](soldering-layout.md)에 있고, 그 문서의 "먼저 확인할 것"이 끝나면 이 목록을 새 배치로 고친다.
+> **3번부터 7번까지의 기판 배치는 옛것이라 따르지 않는다.** 발 관절에 걸린다. 구멍 자리는 [power-wiring-map.html](power-wiring-map.html), 순서와 재는 값은 [soldering-layout.md](soldering-layout.md)를 따른다.
 
 한 줄이 작업 하나다. 끝나면 `[ ]`를 `[x]`로 바꾼다. "확인" 줄이 통과하지 않으면 다음으로 넘어가지 않는다.
 

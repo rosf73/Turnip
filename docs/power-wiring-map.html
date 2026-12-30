@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>턴입 배선 지도</title>
+<style>
+:root {
+  --page: #f3f5f1; --card: #ffffff; --text: #1d2622; --soft: #59665f; --line: #d5dcd6;
+  --v33: #d9480f; --g: #4a6fa5; --v: #c92a2a; --p: #343a40; --n: #7048a8; --cu: #b06a35;
+  --board: #24634b; --board-edge: #174434; --empty: #1b4d3a; --hole: #fffdf7;
+  --signal: #0b7285;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --page: #141a17; --card: #1d2521; --text: #e8eeea; --soft: #a3b1a9; --line: #35413b; --signal: #3bb3c8; --p: #7d8790; }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 32px 20px 64px; background: var(--page); color: var(--text);
+  font: 16px/1.6 "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; word-break: keep-all;
+}
+main { max-width: 1040px; margin: 0 auto; }
+h1 { margin: 0 0 4px; font-size: 28px; line-height: 1.3; }
+h2 { margin: 44px 0 8px; font-size: 21px; }
+h3 { margin: 0; font-size: 17px; }
+p { margin: 6px 0; max-width: 72ch; }
+ul { margin: 8px 0; padding-left: 20px; }
+.soft { color: var(--soft); }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }
+button {
+  min-height: 40px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--text); font: inherit; font-size: 15px; cursor: pointer;
+}
+button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--page); }
+button:focus-visible { outline: 3px solid var(--g); outline-offset: 2px; }
+.scroll { overflow-x: auto; }
+svg { display: block; width: 100%; min-width: 820px; height: auto; }
+svg text { font-family: inherit; }
+#filter { position: sticky; top: 0; z-index: 1; margin: 0; padding: 8px 0; background: var(--page); }
+#note { flex-basis: 100%; max-width: none; margin: 0; }
+summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
+.dim { opacity: .16; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 12px 0 0; padding: 0; list-style: none; font-size: 15px; }
+.legend i { display: inline-block; width: 16px; height: 16px; margin-right: 6px; border-radius: 50%; border: 4px solid; vertical-align: -2px; background: var(--hole); }
+.modules { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 16px; margin-top: 14px; align-items: start; }
+.module { padding: 14px 16px; }
+.module ul { font-size: 14.5px; color: var(--soft); }
+table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 15px; }
+th, td { padding: 6px 8px 6px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+th { border-top: 0; color: var(--soft); font-weight: 600; font-size: 14px; }
+td:first-child { font-weight: 600; }
+td b { white-space: nowrap; }
+.state { margin-left: 6px; color: var(--soft); font-size: 14px; font-weight: 400; }
+@media (max-width: 700px) { #filter { position: static; } }
+@media print {
+  body { padding: 0; background: #fff; } button, .bar { display: none; } svg { min-width: 0; }
+  .module, svg { break-inside: avoid; } * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<main>
+<h1>턴입 배선 지도</h1>
+<p class="soft">2026-12-30 기준. 지금은 브레드보드로 동작하고, 만능기판으로 옮기는 중이다. 만드는 순서와 재는 값은 <a href="soldering-layout.md">soldering-layout.md</a>에 있다.</p>
+
+<h2>만능기판 (20 × 42mm, 6 × 14구멍)</h2>
+<p>구멍에 적힌 모듈의 핀에서 온 선을 그 구멍에 꽂아 납땜한다. <b>Cu</b>는 구리선을 고정하는 구멍이라 선을 꽂지 않는다. 점선 테두리는 나중에 부품을 산 뒤에 쓴다.</p>
+<div class="bar" role="group" aria-label="보는 면">
+  <button type="button" data-side="front" aria-pressed="true">구리선 면 (납땜하는 쪽)</button>
+  <button type="button" data-side="back" aria-pressed="false">헤더 면 (선을 꽂는 쪽)</button>
+</div>
+<div class="bar" id="filter" role="group" aria-label="모듈 골라 보기"></div>
+<div class="card scroll"><svg id="board" role="img" aria-label="만능기판 구멍 배치. 같은 내용이 맨 아래 표에 있다."></svg></div>
+<ul class="legend" id="legend"></ul>
+<ul>
+  <li><b>3.3V와 배터리 +는 절대 이어지면 안 된다.</b> ESP32가 바로 망가진다.</li>
+  <li>신호 GND와 파워 GND는 기판에서 직접 잇지 않는다. 벅부스트의 출력 GND와 입력 GND를 통해서만 만난다.</li>
+  <li>벅부스트는 기판 옆에 둔다. 핀의 순서는 그림이 아니라 모듈에 인쇄된 이름을 따른다.</li>
+  <li>충전 모듈 OUT−(A13)와 스위치 출력(A10)은 맨 마지막에 연결한다. 충전 모듈에는 스위치를 꺼도 늘 배터리 전압이 나온다.</li>
+</ul>
+
+<h2>ESP32와 모듈 잇기</h2>
+<p>가운데 선은 만능기판을 거치지 않고 <b>ESP32에서 모듈로 바로</b> 간다. 동그라미는 위 그림의 만능기판 구멍이다. 전원과 GND는 그 구멍에서 온다.</p>
+<div class="card scroll"><svg id="links" role="img" aria-label="ESP32와 모듈의 핀 연결. 같은 내용이 맨 아래 표에 있다."></svg></div>
+<ul>
+  <li><b>핀의 위치가 아니라 인쇄된 이름을 보고 꽂는다.</b> ESP32는 쓰는 핀만 공식 보드의 순서로 그렸고, 산 보드는 핀 수가 달라 위치가 다를 수 있다. 모듈의 핀 순서도 실제와 다르다.</li>
+  <li>ESP32의 GND가 여러 개면 5V와 떨어진 것을 쓴다. 5V 핀에는 아무것도 꽂지 않는다.</li>
+  <li>스위치를 켠 채로 ESP32의 USB를 꽂지 않는다.</li>
+</ul>
+
+<h2>배터리에서 만능기판까지</h2>
+<div class="card scroll"><svg id="power" role="img" aria-label="배터리, 충전 모듈, 스위치의 연결. 같은 내용이 맨 아래 표에 있다."></svg></div>
+<ul>
+  <li><b>OUT−와 B−, OUT+와 B+가 서로 닿으면 안 된다.</b> 보호 회로를 건너뛴다. 그래서 B−는 파워 GND와 다른 색으로 그렸다.</li>
+</ul>
+
+<details>
+<summary>글로 보기: 지금의 브레드보드 배선과 부품별 메모</summary>
+<p>"지금"은 브레드보드에서 확인한 배선, "만능기판"은 옮길 자리다. "직접"은 ESP32에서 바로 가는 선이다.</p>
+<div class="modules" id="modules"></div>
+</details>
+<noscript><p>이 지도는 자바스크립트를 켜야 보인다.</p></noscript>
+</main>
+
+<script>
+// Everything on this page comes from these tables.
+// Copper: two rows each, joined by a U-shaped wire. "fixed": holes where only it is soldered.
+const NETS = {
+  v33: { name: "3.3V +", rows: [1, 2], fixed: "E1 F1 B2 C2 D2", done: true },
+  g: { name: "신호 GND", rows: [4, 5], fixed: "B5 C5 D5 E5", done: true },
+  n: { name: "전압 측정점", later: true },
+  v: { name: "배터리 +", rows: [10, 11], fixed: "D10 E10 A11 B11 C11 D11", done: true },
+  p: { name: "파워 GND", rows: [13, 14], fixed: "D13 A14 B14 C14 D14 E14 F14", done: true },
+};
+
+// header: a female pin header is put on the wires at the module's end.
+// Pins: [pin, now, holes on the perfboard with the net, or where else it goes]
+const MODULES = [
+  { name: "ESP32", header: true, state: "암 핀헤더에 꽂음", pins: [
+      ["3V3", "벅부스트 OUT", "A1 v33"], ["GND", "벅부스트 출력 GND", "A4 g"],
+      ["5V", "비움", "비움"], ["G7 (제안)", "미연결", "A8 n", "later"]],
+    notes: ["스위치를 켠 채로 ESP32의 USB를 꽂지 않는다.", "온보드 RGB LED는 GPIO48, WS2812. led_strip 3.x에서는 <code>.color_component_format = LED_STRIP_COLOR_COMPONENT_FMT_GRB</code>를 쓴다. 옛 <code>.led_pixel_format</code>은 빌드에 실패한다."] },
+  { name: "화면", header: true, model: "GC9A01", pins: [
+      ["VCC", "3V3", "B1 v33"], ["GND", "GND", "B4 g"], ["SCL", "G12", "직접"], ["SDA", "G11", "직접"],
+      ["DC", "G9", "직접"], ["CS", "G10", "직접"], ["RST", "G14", "직접"]],
+    notes: ["SCL은 SPI 클럭, SDA는 SPI 데이터(MOSI)다. 색상 순서는 BGR.", "2026-12-28 선을 머리의 창문과 목 구멍으로 통과시켜 연결하고, 얼굴이 나오는 것을 확인함"] },
+  { name: "마이크", header: true, model: "INMP441", pins: [
+      ["VDD", "3V3", "C1 v33"], ["GND", "GND", "C4 g"], ["L/R", "GND (왼쪽 채널)", "마이크 헤더의 GND 다리와 이음"],
+      ["SCK", "G4", "직접"], ["WS", "G5", "직접"], ["SD", "G6", "직접"]],
+    notes: ["실측: 조용할 때 rms 약 1만 ~ 3만, 소리 낼 때 최대 약 51만"] },
+  { name: "적외선", header: true, model: "기존 수신부", pins: [
+      ["빨강 +", "3V3", "A2 v33"], ["검정 −", "GND", "A5 g"], ["하양 IN", "G15", "직접"]],
+    notes: ["2026-12-19 <code>tests/ir_remote</code>로 버튼 19개 수신 확인함", "2026-12-22 원래 커넥터를 잘라냄. 수신 확인함"] },
+  { name: "벅부스트", model: "TPS63020, 3.3V", pins: [
+      ["OUT", "ESP32의 3V3", "E2 F2 v33"], ["GND 출력", "ESP32의 GND", "E4 F4 g"],
+      ["VIN", "스위치 출력", "E11 F11 v"], ["GND 입력", "브레드보드 − 줄", "E13 F13 p"]],
+    notes: ["네 이름 모두 핀이 2개씩이다.", "3V3, 4V2, 5V, EN, PS 패드는 건드리지 않는다. 출력은 3V3 패드로 정해져 있다.", "2026-12-28 배터리로 켜서 얼굴과 목소리가 나오는 것을 확인함 (USB는 뺀 상태)"] },
+  { name: "앰프", header: true, model: "MAX98357A", pins: [
+      ["VIN", "스위치 출력", "B10 v"], ["GND", "브레드보드 − 줄", "B13 p"], ["LRC", "G16", "직접"],
+      ["BCLK", "G17", "직접"], ["DIN", "G18", "직접"], ["GAIN, SD", "비움", "비움"]],
+    notes: ["USB로 켜서 소리를 시험할 때만, <b>스위치 출력 쪽 선을 먼저 빼고</b> VIN을 보드의 5V 핀에 꽂는다. 둘을 함께 꽂으면 USB의 5V가 배터리 쪽으로 들어간다.", "SD가 GND에 닿으면 앰프가 꺼진다.", "스피커(기존 부품, 8Ω)는 앰프의 단자대에 연결함. 2026-12-27 <code>tests/speaker</code>로 소리 확인함"] },
+  { name: "커패시터 1", model: "1,000µF 10V", pins: [
+      ["+", "앰프 VIN", "앰프 VIN 바로 옆"], ["− (흰 띠)", "앰프 GND", "앰프 GND 바로 옆"]],
+    notes: ["없으면 목소리가 많이 끊긴다."] },
+  { name: "커패시터 2", model: "1,000µF 10V", pins: [
+      ["+", "ESP32의 3V3", "D1 v33"], ["− (흰 띠)", "ESP32의 GND", "D4 g"]],
+    notes: ["없으면 목소리에 지지직거리는 잡음이 섞인다.", "극성을 바꾸면 터질 수 있다."] },
+  { name: "스위치", model: "셀프 락킹 6핀", pins: [
+      ["가운데 핀 2개", "충전 모듈 OUT+", "충전 모듈 OUT+"], ["출력", "벅부스트 VIN, 앰프 VIN", "A10 v"]],
+    notes: ["출력은 잠겼을 때 가운데 핀과 울리는 끝 핀 2개다. 나머지 끝 핀 2개는 잘라 냈다."] },
+  { name: "충전 모듈", model: "TP4056 + DW01", pins: [
+      ["OUT−", "브레드보드 − 줄", "A13 p"], ["OUT+", "스위치 가운데 핀", "스위치 가운데 핀"],
+      ["B+", "배터리 빨강(+)", "그대로"], ["B−", "배터리 검정(−)", "그대로"],
+      ["IN+, IN−", "비움 (모듈의 USB-C로 충전)", "등판 충전 단자. 미연결"]],
+    notes: ["배터리는 DTP103450 3.7V 2000mAh.", "OUT−와 B−, OUT+와 B+가 닿으면 보호 회로를 건너뛴다.", "2026-12-28 OUT+와 OUT− 사이 4.1V 확인함"] },
+  { name: "모터", model: "DRV8833, 발 모터", state: "미연결", pins: [
+      ["VM", "미연결", "C10 v", "later"], ["GND", "미연결", "C13 p", "later"]],
+    notes: ["신호 핀은 아직 정하지 않았다."] },
+  { name: "저항 1", model: "100kΩ", state: "미연결", pins: [["한쪽", "미연결", "F10 v", "later"], ["다른 쪽", "미연결", "B8 n", "later"]],
+    notes: ["배터리 전압 측정용. 저항 2와 함께 전압을 반으로 나눈다."] },
+  { name: "저항 2", model: "100kΩ", state: "미연결", pins: [["한쪽", "미연결", "F5 g", "later"], ["다른 쪽", "미연결", "B7 n", "later"]],
+    notes: ["저항을 달 때 A8, B7, B8을 서로 잇는다."] },
+  { name: "그 밖의 부품", state: "미연결", pins: [
+      ["제스처 센서", "미연결", "모델 미확인"], ["녹음 버튼", "미연결", "기존 부품"], ["외부 LED", "미연결", "모델 미확인"]],
+    notes: ["모델과 핀을 확인하기 전에는 전원에 연결하지 않는다."] },
+];
+
+const holesOf = place => place.match(/\b[A-F]\d+\b/g) || [];
+const netOf = place => place.split(" ").at(-1);
+const HOLES = {};  // "A1" → { net, module, pin, later } or { net, copper }
+for (const [net, { fixed }] of Object.entries(NETS)) {
+  for (const id of holesOf(fixed || "")) HOLES[id] = { net, copper: true };
+}
+for (const module of MODULES) {
+  for (const [pin, , place, later] of module.pins) {
+    for (const id of holesOf(place)) {
+      if (HOLES[id]) throw new Error("two uses of " + id);
+      HOLES[id] = { net: netOf(place), module: module.name, pin: pin.split(" (")[0], later: Boolean(later) };
+    }
+  }
+}
+
+const STEP = 84, R = 38, LEFT = 196, TOP = 74, WIDTH = 990, HEIGHT = TOP + 14 * STEP + 26;
+const HEADER = "암 핀헤더";  // a choice beside the module names
+let back = false, chosen = null;
+const isLit = module => !chosen || chosen === module || (chosen === HEADER && Boolean(findModule(module).header));
+const x = value => back ? WIDTH - value : value;
+const column = letter => LEFT + (letter.charCodeAt(0) - 65) * STEP;
+const row = number => TOP + (number - 1) * STEP + STEP / 2;
+const box = (left, top, width, height, rest) =>
+  `<rect x="${back ? WIDTH - left - width : left}" y="${top}" width="${width}" height="${height}" ${rest}/>`;
+const write = (left, y, text, size, rest = "", anchor = "middle") =>
+  `<text x="${left}" y="${y}" font-size="${size}" text-anchor="${anchor}" ${rest}>${text}</text>`;
+const line = (points, rest) =>
+  `<polyline points="${points.map(point => point.join(",")).join(" ")}" fill="none" stroke-linejoin="round" stroke-linecap="round" ${rest}/>`;
+const label = (left, y, text, size, rest) => write(x(left), y, text, size, rest);
+const path = (points, rest) => line(points.map(([left, y]) => [x(left), y]), rest);
+
+function drawBoard() {
+  const parts = [];
+  const last = column("F"), edge = last + STEP / 2 + 6, buck = edge + 74;
+  parts.push(box(column("A") - STEP / 2 - 6, TOP - 6, 6 * STEP + 12, 14 * STEP + 12,
+    'rx="10" fill="var(--board)" stroke="var(--board-edge)" stroke-width="3"'));
+  for (const letter of "ABCDEF") parts.push(label(column(letter), TOP - 22, letter, 24, 'font-weight="700" fill="var(--text)"'));
+  for (let i = 1; i <= 14; i++) parts.push(label(column("A") - STEP / 2 - 28, row(i) + 8, i, 21, 'font-weight="700" fill="var(--text)"'));
+
+  for (const [net, { name, rows, done }] of Object.entries(NETS)) {
+    if (!rows) continue;
+    const middle = (row(rows[0]) + row(rows[1])) / 2;
+    parts.push(path([[column("A"), row(rows[0])], [last, row(rows[0])], [last, row(rows[1])], [column("A"), row(rows[1])]],
+      `stroke="var(--cu)" stroke-width="13" ${done ? "" : 'stroke-dasharray="4 20"'}`));
+    parts.push(label(58, middle - 2, name, 20, `font-weight="700" fill="var(--${net === "p" ? "text" : net})"`));
+    parts.push(label(58, middle + 22, done ? "구리선 붙임" : "구리선 아직", 15, 'fill="var(--soft)"'));
+  }
+  parts.push(label(58, row(7.5) + 4, NETS.n.name, 18, 'font-weight="700" fill="var(--n)"'));
+  parts.push(label(58, row(7.5) + 26, "나중", 15, 'fill="var(--soft)"'));
+
+  const faded = module => isLit(module) ? "" : 'class="dim"';
+  // The buck-boost converter lies beside the board. Wires of column E pass between the rows.
+  parts.push(`<g ${faded("벅부스트")}>`);
+  parts.push(box(buck, row(2) - 52, 176, row(13) - row(2) + 104, 'rx="10" fill="var(--card)" stroke="var(--soft)" stroke-width="3"'));
+  for (const [net, at, between, text] of [["v33", 2, 2.5, "OUT"], ["g", 4, 3.5, "GND 출력"], ["v", 11, 11.5, "VIN"], ["p", 13, 12.5, "GND 입력"]]) {
+    const wire = `stroke="var(--${net})" stroke-width="6"`;
+    parts.push(path([[last, row(at)], [buck, row(at)]], wire));
+    parts.push(path([[column("E"), row(at)], [column("E"), row(between)], [buck, row(between)]], wire));
+    parts.push(label(buck + 88, (row(at) + row(between)) / 2 + 7, text, 19, 'font-weight="700" fill="var(--text)"'));
+  }
+  parts.push(label(buck + 88, row(7.1), "벅부스트", 25, 'font-weight="700" fill="var(--text)"'));
+  parts.push(label(buck + 88, row(7.1) + 28, "기판 옆에 둔다", 16, 'fill="var(--soft)"'));
+  parts.push(label(buck + 88, row(7.1) + 50, "두 핀씩", 16, 'fill="var(--soft)"'));
+  parts.push("</g>");
+
+  for (let i = 1; i <= 14; i++) {
+    for (const letter of "ABCDEF") {
+      const id = letter + i, hole = HOLES[id], cx = column(letter), cy = row(i);
+      if (!hole) {
+        parts.push(`<circle cx="${x(cx)}" cy="${cy}" r="9" fill="var(--empty)" stroke="#6f9c88" stroke-width="3"/>`);
+      } else if (hole.copper) {
+        parts.push(`<g ${chosen ? 'class="dim"' : ""}><title>${id}: 구리선만 납땜</title><circle cx="${x(cx)}" cy="${cy}" r="${R - 9}" fill="var(--cu)" stroke="#fff3e6" stroke-width="2"/>`
+          + label(cx, cy + 8, "Cu", 22, 'font-weight="700" fill="#fff"') + "</g>");
+      } else {
+        const size = hole.module.length > 5 ? 13 : 15;
+        parts.push(`<g ${faded(hole.module)}><title>${id}: ${hole.module} ${hole.pin}${hole.later ? " (나중)" : ""}</title>`
+          + `<circle cx="${x(cx)}" cy="${cy}" r="${R}" fill="var(--hole)" stroke="var(--${hole.net})" stroke-width="5" ${hole.later ? 'stroke-dasharray="7 6"' : ""}/>`
+          + label(cx, cy - 3, hole.module, size, 'font-weight="700" fill="#1d2622"')
+          + label(cx, cy + 16, hole.pin, hole.pin.length > 5 ? 13 : 14.5, `font-weight="700" fill="var(--${hole.net})"`) + "</g>");
+      }
+    }
+  }
+  const svg = document.getElementById("board");
+  svg.setAttribute("viewBox", `0 0 ${WIDTH} ${HEIGHT}`);
+  svg.innerHTML = parts.join("");
+}
+
+// The two pictures below the board. They are never mirrored.
+const BOLD = 'font-weight="700" fill="var(--text)"', SOFT = 'fill="var(--soft)"', DASHED = 'stroke-dasharray="7 6"';
+const colored = net => `stroke="var(--${net})" stroke-width="5"`;
+const part = (left, top, width, height, later) =>
+  `<rect x="${left}" y="${top}" width="${width}" height="${height}" rx="10" fill="var(--card)" stroke="var(--soft)" stroke-width="3" ${later ? DASHED : ""}/>`;
+const headerMark = (left, top, height) => `<rect x="${left - 9}" y="${top}" width="18" height="${height}" rx="6" fill="#ffd43b" stroke="#e67700" stroke-width="3"/>`;
+const findModule = name => MODULES.find(module => module.name === name);
+const findHole = (name, pin) => holesOf(findModule(name).pins.find(row => row[0] === pin)[2])[0];
+
+// A wire from a pin to a hole of the perfboard
+function wireToHole(from, y, to, id) {
+  const { net, later } = HOLES[id], right = to > from, dash = later ? DASHED : "";
+  return line([[from, y], [to, y]], `${colored(net)} ${dash}`)
+    + `<circle cx="${to}" cy="${y}" r="23" fill="var(--hole)" stroke="var(--${net})" stroke-width="5" ${dash}/>`
+    + write(to, y + 6, id, 17, 'font-weight="700" fill="#1d2622"')
+    + write(right ? to + 32 : to, right ? y + 6 : y + 44, later ? "나중" : NETS[net].name, 15, SOFT, right ? "start" : "middle");
+}
+
+// Pins on the signal side of the official board, from top to bottom
+const ESP_PINS = [4, 5, 6, 7, 15, 16, 17, 18, 8, 3, 46, 9, 10, 11, 12, 13, 14].map(number => "G" + number);
+
+function drawLinks() {
+  const ROW = 52, GAP = 30, ESP_LEFT = 150, ESP = 330, LEFT = 500, RIGHT = 690, HOLE = 850;
+  const linked = MODULES.map(module => ({ ...module,
+    signals: module.pins.filter(([, now]) => ESP_PINS.includes(now)).sort((a, b) => ESP_PINS.indexOf(a[1]) - ESP_PINS.indexOf(b[1])),
+    power: module.pins.filter(([, , place]) => holesOf(place).length),
+  })).filter(module => module.signals.length)
+    .sort((a, b) => ESP_PINS.indexOf(a.signals[0][1]) - ESP_PINS.indexOf(b.signals[0][1]));
+  const fades = linked.some(module => module.name === chosen), headers = chosen === HEADER;
+  const parts = [], pins = [];
+  let y = 60;
+  const single = (pin, id) => {
+    pins.push([pin, y]);
+    if (id) parts.push(wireToHole(ESP, y, HOLE, id));
+    y += ROW + GAP / 2;
+  };
+  single("3V3", findHole("ESP32", "3V3"));
+  for (const { name, model, signals, power } of linked) {
+    if (ESP_PINS.indexOf(signals[0][1]) > 3 && !pins.some(([pin]) => pin === "G7")) single("G7", findHole("ESP32", "G7 (제안)"));
+    const rows = Math.max(signals.length, name === "앰프" ? 4 : name === "마이크" ? 3 : power.length);
+    const top = y - ROW / 2, height = rows * ROW + 34;
+    parts.push(`<g ${fades && chosen !== name ? 'class="dim"' : ""}>`, part(LEFT, top, RIGHT - LEFT, height));
+    parts.push(write((LEFT + RIGHT) / 2, top + 25, `${name} <tspan font-size="14" font-weight="400">${model}</tspan>`, 19, BOLD));
+    y += 34;
+    signals.forEach(([pin, now], i) => {
+      const at = y + i * ROW;
+      pins.push([now, at]);
+      parts.push(line([[ESP, at], [LEFT, at]], colored("signal")), write(LEFT + 14, at + 6, pin.split(" ").at(-1), 17, BOLD, "start"));
+    });
+    power.forEach(([pin, , place], i) => {
+      parts.push(wireToHole(RIGHT, y + i * ROW, HOLE, holesOf(place)[0]), write(RIGHT - 14, y + i * ROW + 6, pin, 17, BOLD, "end"));
+    });
+    if (name === "마이크") {  // L/R is joined to GND at the microphone
+      const at = y + 2 * ROW;
+      parts.push(line([[RIGHT, at], [RIGHT + 60, at], [RIGHT + 60, at - ROW]], colored("g")));
+      parts.push(`<circle cx="${RIGHT + 60}" cy="${at - ROW}" r="7" fill="var(--g)"/>`);
+      parts.push(write(RIGHT - 14, at + 6, "L/R", 17, BOLD, "end"), write(RIGHT + 72, at + 6, "마이크 옆에서 GND와 이음", 15, SOFT, "start"));
+    }
+    if (name === "앰프") {
+      const middle = RIGHT + 72;
+      parts.push(line([[middle - 40, y], [middle - 40, y + ROW / 2]], colored("v")), line([[middle + 40, y + ROW / 2], [middle + 40, y + ROW]], colored("p")));
+      parts.push(`<rect x="${middle - 50}" y="${y + 13}" width="100" height="26" rx="6" fill="var(--hole)" stroke="var(--soft)" stroke-width="2"/>`);
+      parts.push(write(middle, y + 31, "+ 커패시터 1 −", 13, 'font-weight="700" fill="#1d2622"'));
+      const at = y + 2 * ROW;
+      parts.push(line([[RIGHT, at - 6], [HOLE - 28, at - 6]], colored("soft")), line([[RIGHT, at + 8], [HOLE - 28, at + 8]], colored("soft")));
+      parts.push(part(HOLE - 28, at - 20, 92, 42), write(HOLE + 18, at + 7, "스피커", 16, BOLD), write(RIGHT - 14, at + 6, "단자대", 17, BOLD, "end"));
+      parts.push(write(RIGHT - 14, y + 3 * ROW + 6, "GAIN, SD", 17, BOLD, "end"), write(RIGHT + 14, y + 3 * ROW + 6, "비워 둔다", 15, SOFT, "start"));
+    }
+    if (headers) parts.push(headerMark(LEFT, y - 18, signals.length * ROW - 16), headerMark(RIGHT, y - 18, (name === "마이크" ? 3 : power.length) * ROW - 16));
+    parts.push("</g>");
+    y += rows * ROW + GAP;
+  }
+  single("5V");
+  const middle = y / 2 - 60;
+  parts.push(`<rect x="${ESP_LEFT}" y="20" width="${ESP - ESP_LEFT}" height="${y - 50}" rx="12" fill="#24303a" stroke="#0f171d" stroke-width="3"/>`);
+  parts.push(wireToHole(ESP_LEFT, middle + 90, 62, findHole("ESP32", "GND")));
+  parts.push(write(ESP_LEFT + 14, middle + 96, "GND", 17, 'font-weight="700" fill="#fff"', "start"));
+  parts.push(write(ESP_LEFT + 74, middle, "ESP32", 25, 'font-weight="700" fill="#fff"'), write(ESP_LEFT + 74, middle + 24, "쓰는 핀만 그림", 14, 'fill="#b9c6cf"'));
+  if (headers) parts.push(headerMark(ESP, 38, y - 86), headerMark(ESP_LEFT, 38, y - 86));
+  for (const [pin, at] of pins) {
+    parts.push(`<circle cx="${ESP}" cy="${at}" r="8" fill="#e9c46a" stroke="#0f171d" stroke-width="2"/>`, write(ESP - 16, at + 6, pin, 17, 'font-weight="700" fill="#fff"', "end"));
+  }
+  parts.push(write(ESP + 18, pins.at(-1)[1] + 6, "비워 둔다", 15, SOFT, "start"));
+  const svg = document.getElementById("links");
+  if (headers) parts.push(write(ESP + 18, 26, "노란 띠: 암 핀헤더 (모듈은 양옆의 띠가 실제로는 하나다)", 15, BOLD, "start"));
+  svg.setAttribute("viewBox", `0 0 ${WIDTH} ${y}`);
+  svg.innerHTML = parts.join("");
+}
+
+function drawPower() {
+  const parts = [];
+  const name = (left, y, text, note) => write(left, y, text, 19, BOLD) + write(left, y + 20, note, 14, SOFT);
+  const fades = ["충전 모듈", "스위치", HEADER].includes(chosen);
+  const group = (module, ...shapes) => parts.push(`<g ${fades && chosen !== module ? 'class="dim"' : ""}>${shapes.join("")}</g>`);
+  const pin = (left, y, text, anchor) => write(left, y + 6, text, 17, BOLD, anchor);
+  group("충전 모듈",
+    line([[190, 60], [330, 60]], `${colored("v")} ${DASHED}`), line([[190, 100], [330, 100]], `${colored("soft")} ${DASHED}`),
+    line([[190, 190], [330, 190]], colored("v")), line([[190, 230], [330, 230]], colored("soft")),
+    part(20, 30, 170, 100, true), name(90, 76, "등판 충전", "미연결"), pin(176, 60, "+", "end"), pin(176, 100, "−", "end"),
+    part(20, 160, 170, 100), name(82, 206, "배터리", "3.7V 2000mAh"), pin(176, 190, "+", "end"), pin(176, 230, "−", "end"),
+    part(330, 30, 190, 230), name(425, 135, "충전 모듈", "TP4056 + DW01"),
+    pin(344, 60, "IN+", "start"), pin(344, 100, "IN−", "start"), pin(344, 190, "B+", "start"), pin(344, 230, "B−", "start"),
+    pin(506, 60, "OUT+", "end"), pin(506, 230, "OUT−", "end"),
+    line([[520, 60], [620, 60]], colored("v")), wireToHole(520, 230, 850, findHole("충전 모듈", "OUT−")));
+  group("스위치", part(620, 30, 160, 130), name(700, 122, "스위치", "셀프 락킹 6핀"),
+    pin(632, 60, "가운데 2", "start"), pin(768, 60, "끝 2", "end"), wireToHole(780, 60, 850, findHole("스위치", "출력")));
+  const svg = document.getElementById("power");
+  svg.setAttribute("viewBox", `0 0 ${WIDTH} 290`);
+  svg.innerHTML = parts.join("");
+}
+
+function showChoice() {
+  for (const button of document.querySelectorAll("[data-side]")) {
+    button.setAttribute("aria-pressed", (button.dataset.side === "back") === back);
+  }
+  for (const button of document.querySelectorAll("[data-module]")) {
+    button.setAttribute("aria-pressed", (button.dataset.module || null) === chosen);
+  }
+  document.getElementById("note").hidden = chosen !== HEADER;
+  drawBoard();
+  drawLinks();
+  drawPower();
+}
+
+const onBoard = MODULES.filter(module => module.pins.some(([, , place]) => holesOf(place).length));
+document.getElementById("filter").innerHTML = '<button type="button" data-module="">모두</button>'
+  + onBoard.map(({ name }) => `<button type="button" data-module="${name}">${name}</button>`).join("")
+  + `<button type="button" data-module="${HEADER}">${HEADER}</button>`
+  + `<p id="note" hidden>A1 ~ C1과 A4 ~ C4에는 ${HEADER}를 납땜해 두었다. 나머지 밝은 구멍에는 <b>선만</b> 납땜하고, ${HEADER}는 그 선의 부품 쪽 끝에 단다.</p>`;
+document.getElementById("legend").innerHTML = Object.entries(NETS)
+  .map(([net, { name }]) => `<li><i style="border-color:var(--${net})"></i>${name}</li>`).join("")
+  + '<li><i style="border-color:var(--cu);background:var(--cu)"></i>Cu: 구리선만 납땜</li>';
+document.getElementById("modules").innerHTML = MODULES.map(({ name, model, state, pins, notes }) => `
+  <section class="card module"><h3>${name}${model ? ` (${model})` : ""}<span class="state">${state || ""}</span></h3>
+  <table><thead><tr><th>핀</th><th>지금</th><th>만능기판</th></tr></thead><tbody>${pins.map(([pin, now, place, later]) => {
+    const holes = holesOf(place);
+    const where = holes.length ? `<b>${holes.join(", ")}</b> ${NETS[netOf(place)].name}${later ? " (나중)" : ""}` : place;
+    return `<tr><td>${pin}</td><td>${now}</td><td>${where}</td></tr>`;
+  }).join("")}</tbody></table><ul>${notes.map(note => `<li>${note}</li>`).join("")}</ul></section>`).join("");
+
+document.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.side) back = button.dataset.side === "back";
+  else chosen = button.dataset.module || null;
+  showChoice();
+});
+showChoice();
+</script>
+</body>
+</html>
